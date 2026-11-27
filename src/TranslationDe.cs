@@ -90,6 +90,14 @@ namespace StbcRevival
             Add("a freighter is adrift with survivors aboard", "ein Frachter treibt mit Überlebenden an Bord");
             Add("Until then, repairs and torpedoes at any space station (within 5 km)", "Bis dahin: Reparaturen und Torpedos an jeder Raumstation (im Umkreis von 5 km)");
             Add("Repaired and restocked at {0}", "Repariert und aufgefüllt bei {0}");
+            Add("Save your patrol here at {0}?", "Deine Patrouille hier bei {0} speichern?");
+            Add("Leaving here ends this patrol and deletes your save. Return to Briefing Room?", "Wer hier geht, beendet diese Patrouille und löscht den Spielstand. Zurück in den Besprechungsraum?");
+            Add("Continue your saved patrol? ({0})", "Gespeicherte Patrouille fortsetzen? ({0})");
+            Add("Start a new patrol? Your saved patrol will be deleted.", "Eine neue Patrouille beginnen? Die gespeicherte Patrouille wird gelöscht.");
+            Add("Your saved patrol is on the {0}. Launching on the {1} starts a new patrol and deletes it. Launch anyway?", "Deine gespeicherte Patrouille ist auf der {0}. Ein Start mit der {1} beginnt eine neue Patrouille und löscht sie. Trotzdem starten?");
+            Add("Your saved patrol is lost", "Deine gespeicherte Patrouille ist verloren");
+            Add("{0} assignment", "{0} Auftrag");
+            Add("{0} assignments", "{0} Aufträge");
             Add("Assignments completed: {0}", "Abgeschlossene Aufträge: {0}");
             Add("Assignment complete. Well done. Assignments completed: {0}", "Auftrag erfüllt. Gut gemacht. Abgeschlossene Aufträge: {0}");
             Add("Assignment abandoned. Assignments completed: {0}", "Auftrag aufgegeben. Abgeschlossene Aufträge: {0}");

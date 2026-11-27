@@ -12,6 +12,8 @@ namespace StbcRevival.Missions
     ///   - Leaving (the pause menu's "Return To Briefing Room?" answered Yes): at a station between assignments, the
     ///     offer to save; away from one on a run continued from the save, the game's question becomes a warning that
     ///     leaving ends the patrol, and Yes deletes the save.
+    ///   - The ship destroyed on a run continued from the save: the save is deleted at once (closing the game on the
+    ///     death screen doesn't keep it), and the crew is told.
     /// Host only, Patrol only; crewmates are never asked.
     /// </summary>
     internal static class PatrolSaveFlow
@@ -19,6 +21,7 @@ namespace StbcRevival.Missions
         private const string P = "Patrol save: ";
 
         private static MethodInfo launch, leaveAnswer;
+        private static FFEMIIJDFMK.LCHKEJBPNEF<Sector.EEKAKKNBAIH> onDied; // EventManager.EventDelegate<BodyDiedEvent>, kept
         private static bool asking, resuming, warned;
 
         internal static void Patch(Harmony harmony)
@@ -28,6 +31,12 @@ namespace StbcRevival.Missions
             else harmony.Patch(launch, prefix: new HarmonyMethod(typeof(PatrolSaveFlow), nameof(Launch_Prefix)));
             var leaveQuestion = AccessTools.Method(typeof(UI.PauseMenuUI), "HMENKPOLDKB"); // "Return To Briefing Room?"
             leaveAnswer = AccessTools.Method(typeof(UI.PauseMenuUI), "NHMJIMBLKJG", new[] { typeof(bool) }); // its answer
+            try
+            {
+                onDied = Died;
+                CIFDOFLFGEA.AddListener(onDied); // the game's event bus (BodyDiedEvent, on every machine)
+            }
+            catch (Exception e) { Plugin.Log.LogWarning(P + "no death event: a destroyed ship won't delete the save: " + e.Message); }
             if (leaveQuestion == null || leaveAnswer == null) Plugin.Log.LogWarning(P + "the pause menu's leave wasn't found; patrols can't be saved");
             else
             {
@@ -167,6 +176,20 @@ namespace StbcRevival.Missions
                 Plugin.Log.LogWarning(P + "leave answer: " + e.Message);
                 return true;
             }
+        }
+
+        // ------------------------------------------------------------------------------------------- death
+        private static void Died(Sector.EEKAKKNBAIH e)
+        {
+            try
+            {
+                if (!PatrolRun.SavedRun || !(e?.Died is Sector.Spacecraft.PlayerSpacecraft) || !Ours) return;
+                PatrolRun.SavedRun = false;
+                Delete("the ship was destroyed");
+                try { Bridge.Instance.SendConsoleMessage(UI.MIFGHKACDIH.All, Translation.T("Your saved patrol is lost"), 6f); }
+                catch (Exception ex) { Plugin.Log.LogWarning(P + "telling the crew: " + ex.Message); }
+            }
+            catch (Exception ex) { Plugin.Log.LogWarning(P + "a death: " + ex.Message); }
         }
 
         // ------------------------------------------------------------------------------------------- shared
