@@ -142,7 +142,15 @@ namespace StbcRevival.Missions
                 // Sarza, which has no spawn point, so Venov).
                 var selected = RevivalMissions.Selected;
                 bool anywhere = selected == typeof(StbcRevival.Missions.PatrolSequence);
-                var spawn = FindSpawn(sectorMap, ref system, selection, random, anywhere);
+                // A continued Patrol save starts where it was saved, on the same map.
+                string preferred = null;
+                var saved = anywhere ? StbcRevival.Missions.PatrolRun.Continuing : null;
+                if (saved != null && !string.IsNullOrEmpty(saved.System))
+                {
+                    if (string.Equals(saved.Map, map.name, StringComparison.Ordinal)) preferred = saved.System;
+                    else Plugin.Log.LogInfo($"Mission maps: the saved patrol was on {saved.Map ?? "another map"}, not {map.name}; starting anywhere");
+                }
+                var spawn = FindSpawn(sectorMap, ref system, selection, random, anywhere, preferred);
 
                 // The mission's contract, with the table's encounter settings, as the game applies them.
                 var runner = AccessTools.Field(manager, "ENGIPFEKJAK").GetValue(__instance);
@@ -181,12 +189,22 @@ namespace StbcRevival.Missions
         // then becomes the starting system), trying the default and the alternative spawn tags. Last resort:
         // any body in the chosen system.
         // With anywhere, the systems are tried in a random order instead.
-        private static object FindSpawn(object sectorMap, ref Map.SystemRoot system, BHNEPPPPMKH selection, System.Random random, bool anywhere = false)
+        // With preferred (a continued Patrol save's system, by its SystemName), that system is tried first, galaxy
+        // region systems included; the rest as usual after it.
+        private static object FindSpawn(object sectorMap, ref Map.SystemRoot system, BHNEPPPPMKH selection, System.Random random, bool anywhere = false,
+            string preferred = null)
         {
             var find = AccessTools.Method(typeof(MissionManager), "FindSpawnPoint");
             var systems = new System.Collections.Generic.List<Map.SystemRoot> { system };
-            if (Traverse.Create(sectorMap).Property("MLHNDAEKLHO").GetValue() is System.Collections.Generic.List<Map.SystemRoot> all)
+            var all = Traverse.Create(sectorMap).Property("MLHNDAEKLHO").GetValue() as System.Collections.Generic.List<Map.SystemRoot>;
+            if (all != null)
                 foreach (var other in all) if (other != null && !systems.Contains(other)) systems.Add(other);
+            Map.SystemRoot first = null;
+            if (preferred != null)
+            {
+                first = systems.FirstOrDefault(s => s != null && string.Equals(s.SystemName, preferred, StringComparison.Ordinal));
+                Plugin.Log.LogInfo(first != null ? $"Mission maps: continuing in {preferred}" : $"Mission maps: the saved system {preferred} isn't on this map; starting anywhere");
+            }
             // Starts stay in the Trench: a galaxy region's systems are for warping to, not starting in.
             if (StbcRevival.Galaxy.GalaxyRegion.Active)
             {
@@ -207,6 +225,12 @@ namespace StbcRevival.Missions
                 var shuffle = new System.Random(Guid.NewGuid().GetHashCode());
                 systems = systems.OrderBy(_ => shuffle.Next()).ToList();
                 system = systems[0];
+            }
+            if (first != null)
+            {
+                systems.RemoveAll(s => s != null && s.SystemID == first.SystemID);
+                systems.Insert(0, first);
+                system = first;
             }
             var choices = new[] { selection.SpawnChoice, BHNEPPPPMKH.EIKCLNAPKBE.Default, BHNEPPPPMKH.EIKCLNAPKBE.UseAlternatives };
             foreach (var candidate in systems)

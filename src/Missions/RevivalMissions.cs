@@ -73,6 +73,7 @@ namespace StbcRevival.Missions
         {
             if (__0 == null || Selected != typeof(PatrolSequence)) return;
             StbcRevival.Science.ScienceSession.PatrolEnded();
+            PatrolRun.Ended();
             Plugin.Log.LogInfo($"Patrol: mission ending ({__0.MissionStatus}), {PatrolObjective.Completed} assignment(s) completed");
             if (PatrolObjective.Completed < 1) return;
             if (__0.MissionStatus != Mission.GPJGLFHMNJO.aborted && __0.MissionStatus != Mission.GPJGLFHMNJO.captainLeft) return;
