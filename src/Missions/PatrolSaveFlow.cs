@@ -26,7 +26,10 @@ namespace StbcRevival.Missions
 
         internal static void Patch(Harmony harmony)
         {
-            launch = AccessTools.Method(typeof(ConsoleBriefingRoom), "GLFEOIFJEHE"); // LaunchGame
+            // The launch button (and the auto-launch): it starts the countdown, so asking here, before one exists, means
+            // No simply leaves the briefing room as it was. (LaunchGame, GLFEOIFJEHE, runs at the countdown's end, when
+            // the game is clearing every question pop-up.)
+            launch = AccessTools.Method(typeof(ConsoleBriefingRoom), "GONCJICFAGP");
             if (launch == null) Plugin.Log.LogWarning(P + "the briefing room's launch wasn't found; saved patrols can't be continued");
             else harmony.Patch(launch, prefix: new HarmonyMethod(typeof(PatrolSaveFlow), nameof(Launch_Prefix)));
             var leaveQuestion = AccessTools.Method(typeof(UI.PauseMenuUI), "HMENKPOLDKB"); // "Return To Briefing Room?"
@@ -51,18 +54,18 @@ namespace StbcRevival.Missions
         private static bool Launch_Prefix(ConsoleBriefingRoom __instance)
         {
             if (resuming) return true;
-            if (asking) return false; // a question is up: one answer, one launch
+            PatrolRun.Continuing = null; // every launch starts clean; only a Yes below sets it
             try
             {
                 if (!Ours) return true;
+                if (Asking) return false; // a question is up: one answer, one launch
                 PatrolRun.LaunchedClass = PatrolRun.ShipClassNow();
-                PatrolRun.Continuing = null;
                 var save = PatrolRun.Store.Load(out string problem);
                 if (problem != null) Plugin.Log.LogWarning(P + problem);
                 switch (PatrolSaveRules.Launch(save, PatrolRun.LaunchedClass))
                 {
                     case LaunchAsk.Continue:
-                        Ask(string.Format(Translation.T("Continue your saved patrol? ({0})"), Summary(save)), yes =>
+                        return !Ask(string.Format(Translation.T("Continue your saved patrol? ({0})"), Summary(save)), yes =>
                         {
                             if (yes) { PatrolRun.Continuing = save; Resume(__instance); return; }
                             Ask(Translation.T("Start a new patrol? Your saved patrol will be deleted."), fresh =>
@@ -72,16 +75,14 @@ namespace StbcRevival.Missions
                                 Resume(__instance);
                             });
                         });
-                        return false;
                     case LaunchAsk.ClassChanged:
-                        Ask(string.Format(Translation.T("Your saved patrol is on the {0}. Launching on the {1} starts a new patrol and deletes it. Launch anyway?"),
+                        return !Ask(string.Format(Translation.T("Your saved patrol is on the {0}. Launching on the {1} starts a new patrol and deletes it. Launch anyway?"),
                             save.ShipClass, PatrolRun.LaunchedClass), yes =>
                         {
                             if (!yes) { Plugin.Log.LogInfo(P + "launch cancelled (another ship class)"); return; }
                             Delete("launched on the " + PatrolRun.LaunchedClass);
                             Resume(__instance);
                         });
-                        return false;
                     default:
                         return true;
                 }
@@ -123,14 +124,17 @@ namespace StbcRevival.Missions
             try
             {
                 if (!Ours || LeaveNow() != LeaveAsk.WarnEnds) return true;
+                if (Asking) return false;
                 var menu = __instance;
                 warned = true;
-                Ask(Translation.T("Leaving here ends this patrol and deletes your save. Return to Briefing Room?"), yes =>
+                bool shown = Ask(Translation.T("Leaving here ends this patrol and deletes your save. Return to Briefing Room?"), yes =>
                 {
                     try { leaveAnswer.Invoke(menu, new object[] { yes }); }
                     catch (Exception e) { Plugin.Log.LogError(P + "leaving: " + e); }
                     finally { warned = false; }
                 });
+                // No warning could be shown: the game's own question, and the save is left alone (never lost unwarned).
+                if (!shown) { warned = false; return true; }
                 return false;
             }
             catch (Exception e)
@@ -150,11 +154,15 @@ namespace StbcRevival.Missions
                 if (!Ours) return true;
                 if (warned) { Delete("left away from a station"); return true; }
                 if (LeaveNow() != LeaveAsk.AskSave) return true;
+                if (Asking) return false;
                 var menu = __instance;
                 string station = PatrolObjective.DockedAt;
                 var snapshot = PatrolRun.Snapshot(station); // as it is now, not after the answer
-                Ask(string.Format(Translation.T("Save your patrol here at {0}?"), station), yes =>
+                int run = PatrolRun.Run;
+                return !Ask(string.Format(Translation.T("Save your patrol here at {0}?"), station), yes =>
                 {
+                    // The ship destroyed or the patrol over while the question was up: no save, and nothing left to leave.
+                    if (run != PatrolRun.Run) { Plugin.Log.LogInfo(P + "the patrol ended while asking; not saved"); return; }
                     if (yes)
                     {
                         try
@@ -169,7 +177,6 @@ namespace StbcRevival.Missions
                     catch (Exception e) { Plugin.Log.LogError(P + "leaving: " + e); }
                     finally { resuming = false; }
                 });
-                return false;
             }
             catch (Exception e)
             {
@@ -183,7 +190,9 @@ namespace StbcRevival.Missions
         {
             try
             {
-                if (!PatrolRun.SavedRun || !(e?.Died is Sector.Spacecraft.PlayerSpacecraft) || !Ours) return;
+                if (!(e?.Died is Sector.Spacecraft.PlayerSpacecraft) || !Ours) return;
+                PatrolRun.Run++; // a save question still up is for a run that's over
+                if (!PatrolRun.SavedRun) return;
                 PatrolRun.SavedRun = false;
                 Delete("the ship was destroyed");
                 try { Bridge.Instance.SendConsoleMessage(UI.MIFGHKACDIH.All, Translation.T("Your saved patrol is lost"), 6f); }
@@ -199,25 +208,47 @@ namespace StbcRevival.Missions
             catch (Exception e) { Plugin.Log.LogWarning(P + "deleting the save: " + e.Message); }
         }
 
-        /// <summary>A yes/no with the game's pop-up (VR and monitor alike); one at a time.</summary>
-        private static void Ask(string text, Action<bool> answer)
+        // Our question is up. The game can drop a question without answering it (a change of game phase clears them),
+        // so a question asked in another phase doesn't count.
+        private static Type askedIn;
+        private static bool Asking
+        {
+            get
+            {
+                if (!asking) return false;
+                if (Phase() != askedIn) { asking = false; Plugin.Log.LogInfo(P + "the question went unanswered"); }
+                return asking;
+            }
+        }
+
+        private static Type Phase()
+        {
+            try { return GamePhaseManager.IEFBKOMBFGO?.GetCurrentGamePhase(); } catch { return null; }
+        }
+
+        /// <summary>A yes/no with the game's pop-up (VR and monitor alike); one at a time. False if it couldn't be shown.</summary>
+        private static bool Ask(string text, Action<bool> answer)
         {
             asking = true;
+            askedIn = Phase();
             Plugin.Log.LogInfo(P + "asking: " + text);
             try
             {
-                UI.PopupMgr.ShowPopup(text.Replace('|', ' '), new UI.LGNBEBILNCL(yes =>
+                bool shown = UI.PopupMgr.ShowPopup(text.Replace('|', ' '), new UI.LGNBEBILNCL(yes =>
                 {
                     asking = false;
                     Plugin.Log.LogInfo(P + (yes ? "yes" : "no"));
                     try { answer(yes); }
                     catch (Exception e) { Plugin.Log.LogError(P + "answer: " + e); }
                 }), UI.PDHCCBFJODN.Question, true);
+                if (!shown) { asking = false; Plugin.Log.LogWarning(P + "the pop-up couldn't be shown"); }
+                return shown;
             }
             catch (Exception e)
             {
                 asking = false;
                 Plugin.Log.LogWarning(P + "pop-up: " + e.Message);
+                return false;
             }
         }
     }

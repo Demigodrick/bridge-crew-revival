@@ -21,6 +21,10 @@ namespace StbcRevival.Missions
         /// <summary>This patrol was continued from the save (from its start until it ends).</summary>
         internal static bool SavedRun;
 
+        /// <summary>Bumped when a patrol starts or ends or the ship is destroyed: a question asked in one run isn't acted
+        /// on in another.</summary>
+        internal static int Run;
+
         /// <summary>The ship class flown, as of the launch (ShipClassNow then).</summary>
         internal static string LaunchedClass;
 
@@ -41,6 +45,7 @@ namespace StbcRevival.Missions
         /// <summary>The patrol began (PatrolObjective.StartScript).</summary>
         internal static void Started()
         {
+            Run++;
             SavedRun = Continuing != null;
             if (SavedRun) Plugin.Log.LogInfo($"Patrol save: continuing the patrol saved {Continuing.SavedUtc} on the {Continuing.ShipClass}");
         }
@@ -48,6 +53,7 @@ namespace StbcRevival.Missions
         /// <summary>The patrol ended (RevivalMissions.EndRequest_Prefix).</summary>
         internal static void Ended()
         {
+            Run++;
             Continuing = null;
             SavedRun = false;
         }
