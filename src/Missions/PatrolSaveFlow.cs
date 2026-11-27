@@ -9,20 +9,31 @@ namespace StbcRevival.Missions
     /// The host's Patrol save questions, asked with the game's own pop-up while the launch or the leave waits:
     ///   - Launching Patrol with a save on file: continue it, or start a new patrol (which deletes it); on another ship
     ///     class, a warning that launching deletes it. No cancels the launch.
+    ///   - Leaving (the pause menu's "Return To Briefing Room?" answered Yes): at a station between assignments, the
+    ///     offer to save; away from one on a run continued from the save, the game's question becomes a warning that
+    ///     leaving ends the patrol, and Yes deletes the save.
     /// Host only, Patrol only; crewmates are never asked.
     /// </summary>
     internal static class PatrolSaveFlow
     {
         private const string P = "Patrol save: ";
 
-        private static MethodInfo launch;
-        private static bool asking, resuming;
+        private static MethodInfo launch, leaveAnswer;
+        private static bool asking, resuming, warned;
 
         internal static void Patch(Harmony harmony)
         {
             launch = AccessTools.Method(typeof(ConsoleBriefingRoom), "GLFEOIFJEHE"); // LaunchGame
             if (launch == null) Plugin.Log.LogWarning(P + "the briefing room's launch wasn't found; saved patrols can't be continued");
             else harmony.Patch(launch, prefix: new HarmonyMethod(typeof(PatrolSaveFlow), nameof(Launch_Prefix)));
+            var leaveQuestion = AccessTools.Method(typeof(UI.PauseMenuUI), "HMENKPOLDKB"); // "Return To Briefing Room?"
+            leaveAnswer = AccessTools.Method(typeof(UI.PauseMenuUI), "NHMJIMBLKJG", new[] { typeof(bool) }); // its answer
+            if (leaveQuestion == null || leaveAnswer == null) Plugin.Log.LogWarning(P + "the pause menu's leave wasn't found; patrols can't be saved");
+            else
+            {
+                harmony.Patch(leaveQuestion, prefix: new HarmonyMethod(typeof(PatrolSaveFlow), nameof(LeaveQuestion_Prefix)));
+                harmony.Patch(leaveAnswer, prefix: new HarmonyMethod(typeof(PatrolSaveFlow), nameof(LeaveAnswer_Prefix)));
+            }
         }
 
         private static bool Ours => RevivalMissions.Selected == typeof(PatrolSequence) && ScienceSession.IsHost;
@@ -90,6 +101,72 @@ namespace StbcRevival.Missions
             try { if (!string.IsNullOrEmpty(save.Ledger)) totals = ConsoleText.Upgrades(Ledger.FromWire(save.Ledger), Translation.T); }
             catch { }
             return string.IsNullOrEmpty(totals) ? count : count + ", " + totals;
+        }
+
+        // ------------------------------------------------------------------------------------------- leaving
+        private static LeaveAsk LeaveNow() =>
+            PatrolSaveRules.Leave(PatrolObjective.DockedAt != null, PatrolObjective.BetweenAssignments, PatrolRun.SavedRun);
+
+        // The pause menu's leave button: on a saved run away from a station, the game's question is the warning.
+        private static bool LeaveQuestion_Prefix(UI.PauseMenuUI __instance)
+        {
+            warned = false;
+            try
+            {
+                if (!Ours || LeaveNow() != LeaveAsk.WarnEnds) return true;
+                var menu = __instance;
+                warned = true;
+                Ask(Translation.T("Leaving here ends this patrol and deletes your save. Return to Briefing Room?"), yes =>
+                {
+                    try { leaveAnswer.Invoke(menu, new object[] { yes }); }
+                    catch (Exception e) { Plugin.Log.LogError(P + "leaving: " + e); }
+                    finally { warned = false; }
+                });
+                return false;
+            }
+            catch (Exception e)
+            {
+                warned = false;
+                Plugin.Log.LogWarning(P + "leave question: " + e.Message);
+                return true;
+            }
+        }
+
+        // The leave answered: Yes after the warning deletes the save; Yes at a station is held for the save question.
+        private static bool LeaveAnswer_Prefix(UI.PauseMenuUI __instance, bool __0)
+        {
+            if (resuming || !__0) return true;
+            try
+            {
+                if (!Ours) return true;
+                if (warned) { Delete("left away from a station"); return true; }
+                if (LeaveNow() != LeaveAsk.AskSave) return true;
+                var menu = __instance;
+                string station = PatrolObjective.DockedAt;
+                var snapshot = PatrolRun.Snapshot(station); // as it is now, not after the answer
+                Ask(string.Format(Translation.T("Save your patrol here at {0}?"), station), yes =>
+                {
+                    if (yes)
+                    {
+                        try
+                        {
+                            PatrolRun.Store.Write(snapshot);
+                            Plugin.Log.LogInfo(P + $"saved at {station} in {snapshot.System}: {snapshot.Completed} done, the {snapshot.ShipClass}, {snapshot.Ledger}");
+                        }
+                        catch (Exception e) { Plugin.Log.LogError(P + "saving: " + e); }
+                    }
+                    resuming = true;
+                    try { leaveAnswer.Invoke(menu, new object[] { true }); }
+                    catch (Exception e) { Plugin.Log.LogError(P + "leaving: " + e); }
+                    finally { resuming = false; }
+                });
+                return false;
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning(P + "leave answer: " + e.Message);
+                return true;
+            }
         }
 
         // ------------------------------------------------------------------------------------------- shared
