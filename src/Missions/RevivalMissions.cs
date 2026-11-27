@@ -140,6 +140,7 @@ namespace StbcRevival.Missions
             FleetBattleArmor.Patch(harmony);
             StbcRevival.Science.ScienceEffects.Patch(harmony);
             StbcRevival.Science.ScienceTargets.Patch(harmony);
+            PatrolSaveFlow.Patch(harmony);
             FleetBattleAggro.Patch(harmony);
             LastStandBridgeRepair.Patch(harmony);
             MissionMaps.Patch(harmony);
