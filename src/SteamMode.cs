@@ -73,7 +73,7 @@ namespace StbcRevival
 
             // Two minutes before a silent player is dropped: Steam traffic only moves on the main thread, which
             // stands still while a level loads (a slow PC's mission load can pass the usual 30 s).
-            Server = new LoadBalancingServer(new ServerConfig { Directory = directory, IdleTimeoutMs = 120000 });
+            Server = new LoadBalancingServer(new ServerConfig { Directory = directory, IdleTimeoutMs = 120000, SettledIdleTimeoutMs = 20000 });
             Server.IsBlocked = Blocklist.IsBlocked; // players you've blocked (here or in Steam) can't join your crews
             relayHost = new RelayHost(Server, () => new PhotonCrypto(), (to, p) => Enqueue(ToClientChannel, to, p));
             relayClient = new RelayClient((to, p) => Enqueue(ToHostChannel, to, p));
@@ -127,8 +127,30 @@ namespace StbcRevival
             if (Time.realtimeSinceStartup >= nextTick)
             {
                 nextTick = Time.realtimeSinceStartup + 1f;
+                Settle();
                 Server.Tick();
                 if (steamReady) directory.Tick(Server);
+            }
+        }
+
+        // A PvP match under way: a player whose game hangs, or who restarts it, is dropped after 20 seconds of silence,
+        // not two minutes (their seat stayed taken, both ships waited on them, and in a full room they couldn't come
+        // back). Only once our own game has been on the bridge for two minutes, so everyone's mission load is over (a
+        // loading game sends nothing), and never for a player who joined in the last three (still loading).
+        private const float SettleAfter = 120f;
+        private static float onBridgeSince = -1f;
+
+        private static void Settle()
+        {
+            bool match = PvpLobby.InPvpRoom && GameState.Phase() == "GamePhase_Bridge" && !GameState.Loading();
+            if (!match) onBridgeSince = -1f;
+            else if (onBridgeSince < 0f) onBridgeSince = Time.realtimeSinceStartup;
+            bool settled = match && Time.realtimeSinceStartup - onBridgeSince > SettleAfter;
+            if (settled != Server.Settled)
+            {
+                Server.Settled = settled;
+                if (Server.HostedRooms().Any())
+                    Plugin.Log.LogInfo(settled ? "Steam mode: PvP match under way: a silent player is dropped after 20 s" : "Steam mode: a silent player is dropped after 2 minutes again");
             }
         }
 

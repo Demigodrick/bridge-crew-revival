@@ -26,7 +26,7 @@ namespace StbcRevival
     /// </summary>
     internal static class PvpDistributed
     {
-        private const string Key = "PVL";
+        internal const string Key = "PVL";
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
         [ThreadStatic] private static string asking;   // the panel running's console set
