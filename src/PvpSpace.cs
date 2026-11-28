@@ -125,6 +125,18 @@ namespace StbcRevival
                 if (fill != null && !fill.IsAbstract && fill.GetParameters().Length == 1 && fill.GetParameters()[0].ParameterType == StateType.MakeByRefType())
                     harmony.Patch(fill, transpiler: new HarmonyMethod(typeof(PvpSpace), nameof(Fill_Transpiler)));
             }
+            var combat = typeof(Sector.BaseCombatManager);
+            foreach (var effect in new[]
+            {
+                new[] { "Multicast_ExplosionResults", nameof(Effect3_Prefix) }, new[] { "Multicast_ExplosionImpactVisual", nameof(Effect2_Prefix) },
+                new[] { "Multicast_PayloadImpact", nameof(Effect2_Prefix) }, new[] { "Multicast_ExplosionSourceVisual", nameof(Effect2_Prefix) },
+                new[] { "Multicast_PhaserAttackResults", nameof(Phaser_Prefix) },
+            })
+            {
+                var method = AccessTools.Method(combat, effect[0]);
+                if (method != null) harmony.Patch(method, prefix: new HarmonyMethod(typeof(PvpSpace), effect[1]));
+                else Plugin.Log.LogWarning($"PvP: {effect[0]} not found; its effects are drawn in the host's place on the other crew's games");
+            }
             var impulseUpdate = AccessTools.Method(typeof(ImpulseManager), "Update");
             if (impulseUpdate != null)
                 harmony.Patch(impulseUpdate, prefix: new HarmonyMethod(typeof(PvpSpace), nameof(Impulse_Prefix)),
@@ -246,6 +258,7 @@ namespace StbcRevival
                     toldOrigins.Clear();
                     readValues.Clear();
                     lastPhase.Clear();
+                    hasHostCentre = false;
                     hasPublished = false;
                     if (!string.IsNullOrEmpty(published)) PhotonProps.Set(PvpShips.Me, OriginKey, "");
                     published = null;
@@ -327,6 +340,7 @@ namespace StbcRevival
                 readMaster = masterActor;
                 readValues.Clear();
                 origins.Clear();
+                hasHostCentre = false;
                 if (hasPublished && (Separate || IsMaster)) origins[publishedId] = publishedOrigin;
             }
             int me = MyActor;
@@ -350,7 +364,12 @@ namespace StbcRevival
                         && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
                     {
                         int owner = id >> ActorShift;
-                        if (owner == actor || (owner == 0 && host)) { origins[id] = new Vector3d(x, y, z); taken++; }
+                        if (owner == actor || (owner == 0 && host))
+                        {
+                            origins[id] = new Vector3d(x, y, z);
+                            taken++;
+                            if (host) { hostCentre = origins[id]; hasHostCentre = true; } // the last listed is its newest
+                        }
                         else refused++;
                     }
                 }
@@ -561,6 +580,23 @@ namespace StbcRevival
             NewTracking(__instance) += move;
             if (!ChangePending(__instance)) Tracking(__instance) = NewTracking(__instance);
         }
+
+        // Hits and explosions (BaseCombatManager's messages from the host): where they happened is sent as a plain
+        // position from the host's centre, with no shift number. On a game with its own space they were drawn that
+        // far from our centre instead: off the ship that was hit. Moved from the host's newest centre into ours.
+        private static bool hasHostCentre;
+        private static Vector3d hostCentre;
+
+        private static void FromHost(ref Vector3 position)
+        {
+            if (!Separate || !hasHostCentre) return;
+            var delta = hostCentre - Origin;
+            position += new Vector3((float)(delta.x / unitToMeter), (float)(delta.y / unitToMeter), (float)(delta.z / unitToMeter));
+        }
+
+        private static void Effect3_Prefix(ref Vector3 __3) => FromHost(ref __3); // Multicast_ExplosionResults
+        private static void Effect2_Prefix(ref Vector3 __2) => FromHost(ref __2); // ExplosionImpactVisual, PayloadImpact, ExplosionSourceVisual
+        private static void Phaser_Prefix(ref Vector3 __1, ref Vector3 __2) { FromHost(ref __1); FromHost(ref __2); } // from, to
 
         // ---- Our own centre ----------------------------------------------------------------------------
 
