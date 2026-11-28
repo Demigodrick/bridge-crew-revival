@@ -25,6 +25,14 @@ public sealed class ServerConfig
     /// <summary>Close connections silent for this long (clients ping every second). 0 = never.</summary>
     public int IdleTimeoutMs { get; set; } = 30000;
 
+    /// <summary>
+    /// While <see cref="LoadBalancingServer.Settled"/>: close connections silent for this long instead, once they're
+    /// older than <see cref="SettledAfterMs"/> (a player who has just joined is still loading). 0 = no shorter time.
+    /// </summary>
+    public int SettledIdleTimeoutMs { get; set; }
+
+    public int SettledAfterMs { get; set; } = 180000;
+
     /// <summary>Rooms hosted elsewhere (e.g. Steam lobbies) that this master can list and hand out.</summary>
     public IRoomDirectory? Directory { get; set; }
 }
@@ -354,14 +362,22 @@ public sealed class LoadBalancingServer : IPeerHandler
     // ---- Periodic work ------------------------------------------------------------------------
 
     /// <summary>Room list updates and idle timeouts. Call about once a second.</summary>
+    /// <summary>
+    /// Nobody is loading (set by whoever runs the server): the shorter idle time applies. A game that's loading a level
+    /// sends nothing for as long as that takes, which the usual idle time allows for.
+    /// </summary>
+    public bool Settled { get; set; }
+
     public void Tick()
     {
         PublishLobbyUpdates();
         if (config.IdleTimeoutMs <= 0) return;
         List<Connection> idle;
         int now = Environment.TickCount;
+        bool shorter = Settled && config.SettledIdleTimeoutMs > 0;
         lock (sync)
-            idle = connections.Where(c => unchecked(now - c.LastReceive) > config.IdleTimeoutMs).ToList();
+            idle = connections.Where(c => unchecked(now - c.LastReceive) >
+                (shorter && unchecked(now - c.Opened) > config.SettledAfterMs ? config.SettledIdleTimeoutMs : config.IdleTimeoutMs)).ToList();
         foreach (var c in idle)
         {
             Log.Info($"{c} timed out");

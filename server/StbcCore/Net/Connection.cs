@@ -77,6 +77,9 @@ public sealed class Connection
     /// <summary>Environment.TickCount of the last received data (clients ping every second).</summary>
     public int LastReceive { get; private set; }
 
+    /// <summary>Environment.TickCount when this connection was made.</summary>
+    public int Opened { get; } = Environment.TickCount;
+
     public bool IsConnected => Thread.VolatileRead(ref closed) == 0;
 
     public override string ToString() => $"conn#{Id}({Description})";

@@ -18,7 +18,7 @@ namespace StbcRevival
     /// </summary>
     internal static class PvpRelay
     {
-        private const string RoomKey = "PVR";
+        internal const string RoomKey = "PVR";
         private const char Entries = '\u001e', Fields = '\u001f', Items = '\u001d';
         private const int Kept = 16;
         private const BindingFlags Static = BindingFlags.Public | BindingFlags.Static;

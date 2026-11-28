@@ -49,6 +49,7 @@ namespace StbcRevival
             public List<ulong> Line = new List<ulong>(); // who hosts next, in joining order
             public List<string> Names = new List<string>();
             public float Seen;
+            public bool PvpMatch; // a PvP match was under way when last seen
             public ulong Successor => Line.Count > 0 ? Line[0] : 0;
         }
 
@@ -167,7 +168,13 @@ namespace StbcRevival
             reserved = false;
             nextAttempt = Time.realtimeSinceStartup;
             Plugin.Log.LogInfo($"Host hand-off: lost {HostName} ({crew.Host}) in {crew.Room}: {how}; rejoining them first, then hosts in line: {(crew.Names.Count == 0 ? "none" : string.Join(", ", crew.Names.ToArray()))}");
-            RoomBrowser.Show($"Lost the connection to {HostName}'s game. Rejoining the crew…");
+            // A PvP room: the match's own state isn't taken into the new room (the lines relayed between the ships and
+            // who held the transporter and hacking: they'd be the new lobby's from the start).
+            crew.Properties.Remove(PvpRelay.RoomKey);
+            crew.Properties.Remove(PvpDistributed.Key);
+            RoomBrowser.Show(crew.PvpMatch
+                ? $"Lost the connection to {HostName}'s game, which was running the match. Going back to the lobby…"
+                : $"Lost the connection to {HostName}'s game. Rejoining the crew…");
         }
 
         /// <summary>Our Steam ID in our player properties now (out of a room: kept locally, sent with the join).</summary>
@@ -207,7 +214,9 @@ namespace StbcRevival
                 {
                     bool same = candidate < 0;
                     Plugin.Log.LogInfo(same ? $"Host hand-off: rejoined {HostName} in {name}" : $"Host hand-off: regrouped in {name}");
-                    RoomBrowser.Show(same ? $"Rejoined {HostName}'s crew." : "Crew regrouped in the briefing room.");
+                    RoomBrowser.Show(same ? $"Rejoined {HostName}'s crew."
+                        : regroup.PvpMatch ? "The match ended when its server's player left. Back in the lobby with a new host: pick roles and launch again."
+                        : "Crew regrouped in the briefing room.");
                     regroup = null;
                 }
                 if (SteamMode.CurrentHost != SteamMode.MySteamId) Note(photon, room, name);
@@ -242,6 +251,7 @@ namespace StbcRevival
             line.Sort((a, b) => a.Key.CompareTo(b.Key));
 
             var crew = new Crew { Room = name, Properties = props, Host = SteamMode.CurrentHost, Seen = Time.realtimeSinceStartup };
+            crew.PvpMatch = PvpLobby.InPvpRoom && GameState.Phase() == "GamePhase_Bridge";
             if (photon.GetMethod("get_playerList", Static)?.Invoke(null, null) is Array everyone)
                 foreach (var p in everyone)
                     if (p != null && ulong.TryParse(Props(p)?[SteamIdKey] as string, out var sid) && sid == crew.Host) crew.HostName = Get(p, "get_name") as string;
