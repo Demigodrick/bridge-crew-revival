@@ -17,3 +17,8 @@ Host on your own PC. The save file is `BepInEx/config/stbc.revival.patrol.json`;
    the save is gone.
 8. On a continued patrol, close the game from the task manager mid-fight: next launch offers the save as it was.
 9. A crewmate leaving or launching: they're never asked anything.
+10. Quit To Main Menu at a station: the save question comes up as for Return To Briefing Room. On a continued patrol
+    away from a station: the warning; Yes deletes the save.
+11. Restart Mission on a continued patrol: the warning; Yes restarts as a new patrol (assignments back to 0) and the
+    save is gone. No: you carry on.
+12. On a continued patrol, get destroyed, then restart: a new patrol, not the save again.

@@ -96,6 +96,8 @@ namespace StbcRevival
             Add("Start a new patrol? Your saved patrol will be deleted.", "Eine neue Patrouille beginnen? Die gespeicherte Patrouille wird gelöscht.");
             Add("Your saved patrol is on the {0}. Launching on the {1} starts a new patrol and deletes it. Launch anyway?", "Deine gespeicherte Patrouille ist auf der {0}. Ein Start mit der {1} beginnt eine neue Patrouille und löscht sie. Trotzdem starten?");
             Add("Your saved patrol is lost", "Deine gespeicherte Patrouille ist verloren");
+            Add("Leaving here ends this patrol and deletes your save. Quit to Main Menu?", "Wer hier geht, beendet diese Patrouille und löscht den Spielstand. Zurück zum Hauptmenü?");
+            Add("Restarting ends this patrol and deletes your save. Restart Mission?", "Ein Neustart beendet diese Patrouille und löscht den Spielstand. Mission neu starten?");
             Add("{0} assignment", "{0} Auftrag");
             Add("{0} assignments", "{0} Aufträge");
             Add("Assignments completed: {0}", "Abgeschlossene Aufträge: {0}");
