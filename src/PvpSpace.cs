@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Reflection.Emit;
 using HarmonyLib;
 using Sector.Spacecraft;
 using UnityEngine;
@@ -26,12 +27,16 @@ namespace StbcRevival
     ///     (they shift it themselves and ignore the host's), and their shift numbers carry their player number.
     ///     Every game that keeps a centre publishes it ("ORG" player property, by shift number), and a position
     ///     sent from another centre (a ship's state, NetworkSectorBody; a body's place, SystemTransform) is
-    ///     moved by the difference between the centres on arrival instead of being dropped.
+    ///     moved by the difference between the centres on arrival instead of being dropped. A centre is published
+    ///     the moment it changes, ahead of the positions sent from it.
     ///   - Impulse: the host also flies the other ship along its course (its engines' UpdateImpulse), and sends
     ///     that ship's crew where it is (event 155), which their games follow as they'd follow the host's ship.
     ///     The end-of-impulse handshake is per ship (the other ship's sync points are named for it, and the host
     ///     counts only that ship's players for them, its own only its own); that crew re-centres on its own ship,
     ///     and the host ends the other ship's impulse when its crew is done (at once if it has none).
+    ///   - The host's own impulse: its centre then moves every physics step, and the game marks every ship's state
+    ///     as not to be used. The host sends them from its last published centre instead, so the other crew
+    ///     still gets its own ship and everything around it.
     /// Only while the PvP test runs with both ships bound; [Debug] PvpSeparateSpace turns it off.
     /// </summary>
     internal static class PvpSpace
@@ -39,14 +44,14 @@ namespace StbcRevival
         private const int ActorShift = 20, RawMask = (1 << ActorShift) - 1;
         private const string OriginKey = "ORG";
         private const byte TrackEvent = 155;
-        private const float TrackEvery = 0.05f, PublishEvery = 0.25f;
+        private const float TrackEvery = 0.05f;
         private static readonly string[] ImpulsePoints = { "Impulse Cooldown", "Impulse Resync" };
 
         private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
         // SimulationSpace's own (private) parts.
-        private static FieldInfo spaceInstance, playerShip, playerShipTransform, masterStates, masterImpulsePosition;
-        private static MethodInfo floatingOrigin, impulseOverride, setCooldownSynced, getCooldownSynced, checkShift, resync, recordState;
+        private static FieldInfo spaceInstance, playerShip, playerShipTransform, masterStates, masterImpulsePosition, shiftPending, impulseResync, bodyPlace;
+        private static MethodInfo floatingOrigin, impulseOverride, setCooldownSynced, getCooldownSynced, checkShift, resync, recordState, resetTracking;
         private static double unitToMeter = 1, unitToSkybox = 1;
 
         // SyncPointManager's.
@@ -68,6 +73,10 @@ namespace StbcRevival
             floatingOrigin = AccessTools.Method(space, "get_FloatingOrigin");
             shiftCounter = AccessTools.Field(space, "MKHNNJBFKPH");   // _shiftId
             pendingShiftId = AccessTools.Field(space, "CPEGBLPAMIF"); // _pendingShiftId
+            shiftPending = AccessTools.Field(space, "MLBLCKEHELL");   // _shiftPending
+            impulseResync = AccessTools.Field(space, "COADJAPOGIA");  // _impulseResync
+            resetTracking = AccessTools.Method(typeof(SystemTransform), "FHBKPLPEONI"); // ResetTrackingStart
+            bodyPlace = AccessTools.Field(typeof(NetworkSectorBody), "IPCPBJPLHAC");    // _systemTransform
             impulseOverride = AccessTools.Method(space, "get_ImpulseOverride");
             setCooldownSynced = AccessTools.Method(space, "KPKBCKPCLDG"); // set_ImpulseCooldownSynced
             getCooldownSynced = AccessTools.Method(space, "get_ImpulseCooldownSynced");
@@ -92,7 +101,8 @@ namespace StbcRevival
                 new Hook(AccessTools.Method(typeof(SyncPointManager), "BatchUpdate"), nameof(Kick_Prefix), null),
             };
             if (hooks.Any(h => h.Method == null) || new object[] { shiftCounter, pendingShiftId, spaceInstance, playerShip, playerShipTransform, masterStates, masterImpulsePosition,
-                    floatingOrigin, impulseOverride, setCooldownSynced, getCooldownSynced, checkShift, recordState, hash, syncPoints }.Any(x => x == null))
+                    floatingOrigin, impulseOverride, setCooldownSynced, getCooldownSynced, checkShift, recordState, hash, syncPoints,
+                    shiftPending, impulseResync, resetTracking, bodyPlace, StateType, StateShift, StatePosition, StateFlags }.Any(x => x == null))
             {
                 Plugin.Log.LogWarning("PvP: the game's space and impulse parts weren't all found; both crews share the host's space, and only the host's ship can use impulse");
                 return;
@@ -100,14 +110,20 @@ namespace StbcRevival
             foreach (var hook in hooks)
                 harmony.Patch(hook.Method, prefix: hook.Prefix == null ? null : new HarmonyMethod(typeof(PvpSpace), hook.Prefix),
                     postfix: hook.Postfix == null ? null : new HarmonyMethod(typeof(PvpSpace), hook.Postfix));
-            // A ship's state: NetworkSectorBody.ApplyState (PMLPAFENGBE), and the kinds of body that have their own.
+            // A ship's state: NetworkSectorBody.ApplyState (PMLPAFENGBE) on arrival and FillState (GIKDAPCKDLD) on
+            // the way out, and the kinds of body that have their own.
             int states = 0;
             foreach (var type in typeof(NetworkSectorBody).Assembly.GetTypes().Where(t => typeof(NetworkSectorBody).IsAssignableFrom(t)))
             {
                 var apply = type.GetMethod("PMLPAFENGBE", All | BindingFlags.DeclaredOnly);
-                if (apply == null || apply.IsAbstract) continue;
-                harmony.Patch(apply, prefix: new HarmonyMethod(typeof(PvpSpace), nameof(State_Prefix)));
-                states++;
+                if (apply != null && !apply.IsAbstract && apply.GetParameters().Length == 1 && apply.GetParameters()[0].ParameterType == StateType)
+                {
+                    harmony.Patch(apply, transpiler: new HarmonyMethod(typeof(PvpSpace), nameof(State_Transpiler)));
+                    states++;
+                }
+                var fill = type.GetMethod("GIKDAPCKDLD", All | BindingFlags.DeclaredOnly);
+                if (fill != null && !fill.IsAbstract && fill.GetParameters().Length == 1 && fill.GetParameters()[0].ParameterType == StateType.MakeByRefType())
+                    harmony.Patch(fill, transpiler: new HarmonyMethod(typeof(PvpSpace), nameof(Fill_Transpiler)));
             }
             var impulseUpdate = AccessTools.Method(typeof(ImpulseManager), "Update");
             if (impulseUpdate != null)
@@ -182,10 +198,28 @@ namespace StbcRevival
         // Centres published by every game that keeps one, by shift number: the host's (plain numbers) and those
         // of games with their own space (their player number in them).
         private static readonly Dictionary<int, Vector3d> origins = new Dictionary<int, Vector3d>();
-        private static float nextPublish, nextRead;
         private static string published;
 
-        private static bool TryOrigin(int shiftId, out Vector3d origin) => origins.TryGetValue(shiftId, out origin);
+        // The centre we last published: what the host's positions are sent from while it's at impulse.
+        private static bool hasPublished;
+        private static int publishedId;
+        private static Vector3d publishedOrigin;
+
+        private static readonly MethodInfo MasterClient = typeof(NDIOGIGMPBH).GetMethod("get_masterClient", BindingFlags.Public | BindingFlags.Static);
+
+        // A centre that isn't known is looked for once more in what the players publish (it's sent ahead of the
+        // positions that use it, and may have come in since we last looked), once a frame for each number.
+        private static int missFrame = -1, missId;
+
+        private static bool TryOrigin(int shiftId, out Vector3d origin)
+        {
+            if (origins.TryGetValue(shiftId, out origin)) return true;
+            if (missFrame == Time.frameCount && missId == shiftId) return false;
+            missFrame = Time.frameCount;
+            missId = shiftId;
+            ReadOrigins();
+            return origins.TryGetValue(shiftId, out origin);
+        }
 
         // How far a position sent from that centre must move to be in ours, in our space's units; false if that
         // centre isn't known (yet).
@@ -206,25 +240,34 @@ namespace StbcRevival
                 // Off the bridge: this match's centres are let go, here and in what we publish. Kept, they went with us
                 // into the next match (the property stays with the player, from room to room), where their numbers
                 // could be the new host's.
-                if (recent.Count > 0 || published != null)
+                if (recent.Count > 0 || published != null || hasPublished)
                 {
                     recent.Clear();
                     toldOrigins.Clear();
+                    readValues.Clear();
+                    lastPhase.Clear();
+                    hasPublished = false;
                     if (!string.IsNullOrEmpty(published)) PhotonProps.Set(PvpShips.Me, OriginKey, "");
                     published = null;
                 }
                 return;
             }
             float now = Time.realtimeSinceStartup;
-            if ((Separate || IsMaster) && now >= nextPublish)
+            var space = Space as SimulationSpace;
+            if (space != null)
             {
-                nextPublish = now + PublishEvery;
-                Publish();
+                if (Separate) NumberOwnShifts(space);
+                PublishIfNew(space);
             }
-            if (now >= nextRead)
+            ReadOrigins();
+            if (now >= nextTold)
             {
-                nextRead = now + PublishEvery;
-                ReadOrigins();
+                // What arrived from another centre in the last half minute: moved into ours, or dropped for want of it.
+                nextTold = now + 30f;
+                if (moved > 0 || unknown > 0)
+                    Plugin.Log.LogInfo($"PvP: [space] ship positions from another centre: {moved} moved into ours, {unknown} dropped (centre not known); "
+                                       + $"our centre is number {SimulationSpace.NNOJBJMFJPJ}, {origins.Count} known");
+                moved = unknown = 0;
             }
             if (IsMaster && now >= nextTrack)
             {
@@ -233,20 +276,34 @@ namespace StbcRevival
             }
         }
 
-        private static readonly List<string> recent = new List<string>();
+        private static readonly List<KeyValuePair<int, string>> recent = new List<KeyValuePair<int, string>>();
 
-        private static void Publish()
+        // Our centre and its number agree and will stay: no shift is waiting (the number changes when a shift is
+        // called for, the centre when it's applied, a physics step later on a game with its own space), and we
+        // aren't at impulse before the re-centre (the game then moves the centre onto the ship every step).
+        private static bool Settled(SimulationSpace space) =>
+            !(shiftPending.GetValue(space) is true) && (!ImpulseOverride || impulseResync.GetValue(space) is true);
+
+        // Published the moment it changes (from the physics step that applied the shift, and each frame): the
+        // positions sent from the new centre go out after it, so a game never has one without the other. It used
+        // to go out up to a quarter of a second late, and everything sent meanwhile was dropped on arrival.
+        private static void PublishIfNew(SimulationSpace space)
         {
+            if (!(Separate || IsMaster) || !Settled(space)) return;
             int id = SimulationSpace.NNOJBJMFJPJ;
+            if (Separate && id >> ActorShift != MyActor) return; // not numbered as ours yet
             var origin = Origin;
-            string entry = string.Format(CultureInfo.InvariantCulture, "{0},{1:R},{2:R},{3:R}", id, origin.x, origin.y, origin.z);
-            if (recent.Count > 0 && recent[recent.Count - 1] == entry) return;
-            recent.Add(entry);
-            if (recent.Count > 4) recent.RemoveAt(0); // a few back: packets sent just before a shift still arrive after it
-            var value = string.Join(";", recent.ToArray());
-            if (value == published) return;
-            published = value;
-            PhotonProps.Set(PvpShips.Me, OriginKey, value);
+            if (hasPublished && id == publishedId && origin.x == publishedOrigin.x && origin.y == publishedOrigin.y && origin.z == publishedOrigin.z) return;
+            hasPublished = true;
+            publishedId = id;
+            publishedOrigin = origin;
+            // A few back, one for each number: the numbers start again after an impulse, and the centre a number
+            // had before must not outlive it.
+            recent.RemoveAll(e => e.Key == id);
+            recent.Add(new KeyValuePair<int, string>(id, string.Format(CultureInfo.InvariantCulture, "{0},{1:R},{2:R},{3:R}", id, origin.x, origin.y, origin.z)));
+            if (recent.Count > 4) recent.RemoveAt(0);
+            published = string.Join(";", recent.Select(e => e.Value).ToArray());
+            PhotonProps.Set(PvpShips.Me, OriginKey, published);
             origins[id] = origin;
         }
 
@@ -255,15 +312,34 @@ namespace StbcRevival
         // match, and an earlier host's plain-numbered centres (still in their player property) overrode the new host's
         // with the same number: the other ship's crew saw everything the host simulates in the wrong place.
         private static readonly HashSet<string> toldOrigins = new HashSet<string>();
+        private static readonly Dictionary<int, string> readValues = new Dictionary<int, string>(); // by player: what was last read
+        private static int readMaster = -1;
 
+        // What a player publishes is all there is for the numbers that player owns: read when it changes, and
+        // the centres that player published before are dropped (the numbers start again after every impulse, and
+        // a kept one was used for the new centre's positions: everything from that game snapped far away).
         private static void ReadOrigins()
         {
-            object master = typeof(NDIOGIGMPBH).GetMethod("get_masterClient", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null);
+            object master = MasterClient?.Invoke(null, null);
             int masterActor = master == null ? -1 : PvpShips.Actor(master);
+            if (masterActor != readMaster)
+            {
+                readMaster = masterActor;
+                readValues.Clear();
+                origins.Clear();
+                if (hasPublished && (Separate || IsMaster)) origins[publishedId] = publishedOrigin;
+            }
+            int me = MyActor;
             foreach (var player in PvpShips.AllPlayers)
             {
-                if (!(PvpShips.Props(player)?[OriginKey] is string value) || value.Length == 0) continue;
                 int actor = PvpShips.Actor(player);
+                if (actor == me) continue; // ours are kept as we publish them
+                string value = PvpShips.Props(player)?[OriginKey] as string ?? "";
+                if (readValues.TryGetValue(actor, out var last) && last == value) continue;
+                readValues[actor] = value;
+                bool host = actor == masterActor;
+                foreach (int old in origins.Keys.Where(k => k >> ActorShift == actor || (host && k >> ActorShift == 0)).ToArray()) origins.Remove(old);
+                if (value.Length == 0) continue;
                 int taken = 0, refused = 0;
                 foreach (var entry in value.Split(';'))
                 {
@@ -274,37 +350,162 @@ namespace StbcRevival
                         && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
                     {
                         int owner = id >> ActorShift;
-                        if (owner == actor || (owner == 0 && actor == masterActor)) { origins[id] = new Vector3d(x, y, z); taken++; }
+                        if (owner == actor || (owner == 0 && host)) { origins[id] = new Vector3d(x, y, z); taken++; }
                         else refused++;
                     }
                 }
-                if (toldOrigins.Add($"{actor}:{taken > 0}:{refused > 0}:{actor == masterActor}"))
-                    Plugin.Log.LogInfo($"PvP: [space] player {actor}{(actor == masterActor ? " (the host)" : "")} publishes {taken} centre(s) of its own"
+                if (toldOrigins.Add($"{actor}:{taken > 0}:{refused > 0}:{host}"))
+                    Plugin.Log.LogInfo($"PvP: [space] player {actor}{(host ? " (the host)" : "")} publishes {taken} centre(s) of its own"
                                        + (refused > 0 ? $", and {refused} that aren't its own (left from an earlier match): not used" : ""));
             }
         }
 
         // ---- Positions from another centre -------------------------------------------------------------
 
-        // A ship's state (an offset from the sender's centre, in our space's units unless the sender had the ship
-        // in its skybox, which isn't moved): into our centre's terms.
-        // (NetworkSectorBody's State is private: its fields through the boxed argument.)
+        // A ship's state (an offset from the sender's centre, in the units of the layer the sender has the ship in:
+        // our space's, or its skybox's for a ship far from it): into our centre's terms.
+        // (NetworkSectorBody's State is private: boxed, and its fields by reflection.)
         private static readonly Type StateType = AccessTools.Inner(typeof(NetworkSectorBody), "JLDAPIFNCII");
         private static readonly FieldInfo StateShift = StateType == null ? null : AccessTools.Field(StateType, "ShiftId");
         private static readonly FieldInfo StatePosition = StateType == null ? null : AccessTools.Field(StateType, "Position");
         private static readonly FieldInfo StateFlags = StateType == null ? null : AccessTools.Field(StateType, "Flags");
 
-        private static void State_Prefix(object[] __args)
+        // ApplyState takes the state by value, and a prefix can't change a by-value argument through __args (the
+        // patcher only writes by-reference ones back; the first version here did that, and nothing it moved ever
+        // reached the game: every ship state from the other centre was dropped). The state is passed through
+        // Translate at the top of the method instead.
+        private static IEnumerable<CodeInstruction> State_Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
-            if (!Enabled || StateShift == null || __args.Length == 0 || __args[0] == null) return;
-            var state = __args[0];
-            int shift = (int)StateShift.GetValue(state);
-            int ours = SimulationSpace.NNOJBJMFJPJ;
-            if (shift == ours || ((byte)StateFlags.GetValue(state) & 8) != 0) return;
-            if (!TryMove(shift, unitToMeter, out var move)) return;
-            StatePosition.SetValue(state, (Vector3)StatePosition.GetValue(state) + move);
-            StateShift.SetValue(state, ours);
-            __args[0] = state;
+            // if (Translating) state = (State)Translate((object)state);
+            var skip = generator.DefineLabel();
+            yield return new CodeInstruction(OpCodes.Call, AccessTools.PropertyGetter(typeof(PvpSpace), nameof(Translating)));
+            yield return new CodeInstruction(OpCodes.Brfalse, skip);
+            yield return new CodeInstruction(OpCodes.Ldarg_1);
+            yield return new CodeInstruction(OpCodes.Box, StateType);
+            yield return new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(PvpSpace), nameof(Translate)));
+            yield return new CodeInstruction(OpCodes.Unbox_Any, StateType);
+            yield return new CodeInstruction(OpCodes.Starg_S, (byte)1);
+            bool first = true;
+            foreach (var instruction in instructions)
+            {
+                if (first) instruction.labels.Add(skip);
+                first = false;
+                yield return instruction;
+            }
+        }
+
+        private static int translatingFrame = -1;
+        private static bool translating;
+
+        // Positions may need moving between centres: the PvP test with both ships (once a frame).
+        private static bool Translating
+        {
+            get
+            {
+                if (translatingFrame != Time.frameCount)
+                {
+                    translatingFrame = Time.frameCount;
+                    try { translating = Enabled; }
+                    catch { translating = false; }
+                }
+                return translating;
+            }
+        }
+
+        private static int moved, unknown;
+        private static float nextTold;
+
+        private static object Translate(object state)
+        {
+            try
+            {
+                int shift = (int)StateShift.GetValue(state);
+                int ours = SimulationSpace.NNOJBJMFJPJ;
+                if (shift == ours) return state;
+                // The sender's skybox is over 45,000 units from its ship: just where the other ship is, once the
+                // two are apart. Those states were left alone, and so dropped.
+                bool skybox = ((byte)StateFlags.GetValue(state) & 8) != 0;
+                if (!TryMove(shift, skybox ? unitToSkybox : unitToMeter, out var move)) { unknown++; return state; }
+                StatePosition.SetValue(state, (Vector3)StatePosition.GetValue(state) + move);
+                StateShift.SetValue(state, ours);
+                moved++;
+            }
+            catch (Exception e)
+            {
+                if (toldOrigins.Add("translate:" + e.GetType().Name)) Plugin.Log.LogWarning("PvP: [space] a ship's position from the other centre: " + e);
+            }
+            return state;
+        }
+
+        // The host at impulse: its centre moves onto its ship every physics step, only the bodies near its course
+        // are kept in step with it, and the game sends every state marked as not to be used (no flag 16). The
+        // other crew, who aren't at impulse, then got nothing: their own ship and everything near it stopped. Each
+        // state goes out instead as an offset from the centre we last published, worked out from where the body
+        // really is, and marked as usable. (The host's own crew is at impulse with it and still drops them.)
+        private static IEnumerable<CodeInstruction> Fill_Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        {
+            var refill = AccessTools.Method(typeof(PvpSpace), nameof(Refill));
+            var atImpulse = AccessTools.PropertyGetter(typeof(PvpSpace), nameof(HostAtImpulse));
+            foreach (var instruction in instructions)
+            {
+                if (instruction.opcode != OpCodes.Ret) { yield return instruction; continue; }
+                // if (HostAtImpulse) *state = (State)Refill(this, (object)*state), ahead of each return.
+                var skip = generator.DefineLabel();
+                var first = new CodeInstruction(OpCodes.Call, atImpulse);
+                first.labels.AddRange(instruction.labels);
+                instruction.labels.Clear();
+                instruction.labels.Add(skip);
+                yield return first;
+                yield return new CodeInstruction(OpCodes.Brfalse, skip);
+                yield return new CodeInstruction(OpCodes.Ldarg_1);
+                yield return new CodeInstruction(OpCodes.Ldarg_0);
+                yield return new CodeInstruction(OpCodes.Ldarg_1);
+                yield return new CodeInstruction(OpCodes.Ldobj, StateType);
+                yield return new CodeInstruction(OpCodes.Box, StateType);
+                yield return new CodeInstruction(OpCodes.Call, refill);
+                yield return new CodeInstruction(OpCodes.Unbox_Any, StateType);
+                yield return new CodeInstruction(OpCodes.Stobj, StateType);
+                yield return instruction;
+            }
+        }
+
+        private static int hostImpulseFrame = -1;
+        private static bool hostImpulse;
+
+        // This game is the host, at impulse, with a centre published to send from (once a frame).
+        private static bool HostAtImpulse
+        {
+            get
+            {
+                if (hostImpulseFrame != Time.frameCount)
+                {
+                    hostImpulseFrame = Time.frameCount;
+                    try { hostImpulse = hasPublished && Enabled && IsMaster && ImpulseOverride; }
+                    catch { hostImpulse = false; }
+                }
+                return hostImpulse;
+            }
+        }
+
+        private static object Refill(NetworkSectorBody body, object state)
+        {
+            try
+            {
+                byte flags = (byte)StateFlags.GetValue(state);
+                if ((flags & 1) != 0) return state; // nothing to send
+                var at = bodyPlace.GetValue(body) as SystemTransform;
+                if (at == null || !(at.InSimulation || at.InSkybox)) return state;
+                double scale = (flags & 8) != 0 ? unitToSkybox : unitToMeter;
+                var offset = at.Position - publishedOrigin;
+                StatePosition.SetValue(state, new Vector3((float)(offset.x / scale), (float)(offset.y / scale), (float)(offset.z / scale)));
+                StateShift.SetValue(state, publishedId);
+                StateFlags.SetValue(state, (byte)(flags | 16));
+            }
+            catch (Exception e)
+            {
+                if (toldOrigins.Add("refill:" + e.GetType().Name)) Plugin.Log.LogWarning("PvP: [space] a ship's position sent at impulse: " + e);
+            }
+            return state;
         }
 
         private static readonly AccessTools.FieldRef<SystemTransform, int> PlaceShift = AccessTools.FieldRefAccess<SystemTransform, int>("_shiftId");
@@ -316,7 +517,7 @@ namespace StbcRevival
 
         private struct PlaceState
         {
-            public bool Moved;
+            public bool Moved, Refused;
             public int OwnShift;
             public int TheirShift;
         }
@@ -324,6 +525,8 @@ namespace StbcRevival
         // A body's place (SystemTransform.Deserialize): its position is in the system's own terms, which needs
         // nothing, but the game only takes it with the same shift number, and its tracking start is an offset
         // from the sender's centre. Peeked at, taken as if it were ours, and the tracking start moved after.
+        // On a game with its own space a body keeps number 0 until our first shift, which is also the host's first
+        // number: the same number then, but not the same centre.
         private static void PlaceReceive_Prefix(SystemTransform __instance, PooledReader __0, out PlaceState __state)
         {
             __state = default(PlaceState);
@@ -333,14 +536,24 @@ namespace StbcRevival
             int shift = 0;
             bool read = __0.ReadByte(ref flags) && (flags & 1) == 0 && __0.ReadInt(ref shift);
             __0.Seek(at);
+            if (!read) return;
             int own = PlaceShift(__instance);
-            if (!read || shift == own || !TryOrigin(shift, out _)) return;
+            bool sameNumber = shift == own;
+            if (sameNumber && !(Separate && shift >> ActorShift != MyActor)) return;
+            if (!TryOrigin(shift, out _))
+            {
+                if (!sameNumber) return; // dropped by the game
+                __state = new PlaceState { Refused = true, OwnShift = own }; // from a centre we don't know: not as ours
+                PlaceShift(__instance) = own ^ 0x40000000;
+                return;
+            }
             __state = new PlaceState { Moved = true, OwnShift = own, TheirShift = shift };
             PlaceShift(__instance) = shift;
         }
 
         private static void PlaceReceive_Postfix(SystemTransform __instance, float __1, PlaceState __state)
         {
+            if (__state.Refused) { PlaceShift(__instance) = __state.OwnShift; return; }
             if (!__state.Moved) return;
             PlaceShift(__instance) = __state.OwnShift;
             if (LastSync(__instance) != __1) return; // not taken (old, or not placed yet)
@@ -374,12 +587,12 @@ namespace StbcRevival
         // fixed update, as the host's are).
         private static void SpaceFixedUpdate_Postfix(SimulationSpace __instance)
         {
-            if (Separate)
-            {
-                NumberOwnShifts(__instance);
-                if (!ImpulseOverride) checkShift.Invoke(__instance, null);
-            }
-            if (Enabled && IsMaster) FlyOtherShips(__instance);
+            if (!Enabled) return;
+            bool separate = Separate;
+            if (separate) NumberOwnShifts(__instance);
+            PublishIfNew(__instance); // before the next shift is called for: the number and the centre still agree
+            if (separate && !ImpulseOverride) checkShift.Invoke(__instance, null);
+            if (IsMaster) FlyOtherShips(__instance);
         }
 
         // The host re-centres everyone on its ship after its impulse: not us.
@@ -531,13 +744,39 @@ namespace StbcRevival
             }
         }
 
+        private static readonly Dictionary<string, ImpulsePhase> lastPhase = new Dictionary<string, ImpulsePhase>();
+
         // Each physics step: the other ship along its course, as SimulationSpace.FixedUpdate does the host's.
         private static void FlyOtherShips(SimulationSpace space)
         {
             foreach (var other in OtherShips(space))
             {
                 var phase = other.Impulse.KANLFOJDHPL; // CurrentPhase
-                if (phase != ImpulsePhase.Deactivated && phase != ImpulsePhase.Cooldown) Traverse.Create(other.Engines).Method("UpdateImpulse").GetValue();
+                if (phase != ImpulsePhase.Deactivated && phase != ImpulsePhase.Cooldown)
+                {
+                    Traverse.Create(other.Engines).Method("UpdateImpulse").GetValue();
+                    // The game's impulse step puts the ship it moves at the centre of space (its body at zero, tracked
+                    // from zero): right for the ship space is centred on, not for this one. Its body stayed there
+                    // after the impulse, beside the host's ship, on every game, while maps and range checks had it
+                    // where it really was. Back to where it is from our centre, and into the right layer for it.
+                    var at = other.Ship.ALPAOOKFIEE; // systemTransform
+                    if (at != null)
+                    {
+                        resetTracking.Invoke(at, new object[] { false });
+                        SimulationSpace.SystemTransformMoved(at);
+                    }
+                }
+                // Its impulse over: its sync points are cleared here as the game clears the host's ship's own. Left,
+                // they still read "everyone's through" at its next impulse, which the host then ended without
+                // waiting for its crew.
+                lastPhase.TryGetValue(other.Letter, out var before);
+                if (phase == ImpulsePhase.Deactivated && before != ImpulsePhase.Deactivated)
+                {
+                    var manager = SyncPointManager.IEFBKOMBFGO;
+                    if (manager != null)
+                        foreach (var name in ImpulsePoints) manager.ClearSyncPoint(name + " " + other.Letter);
+                }
+                lastPhase[other.Letter] = phase;
             }
         }
 
