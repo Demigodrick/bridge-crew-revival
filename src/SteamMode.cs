@@ -49,7 +49,6 @@ namespace StbcRevival
         private static RelayHost relayHost;
         private static RelayClient relayClient;
         private static readonly SteamRoomDirectory directory = new SteamRoomDirectory();
-        private static readonly Queue<KeyValuePair<ulong, byte[]>>[] outbox = { new Queue<KeyValuePair<ulong, byte[]>>(), new Queue<KeyValuePair<ulong, byte[]>>() };
         private static float nextTick;
         private static bool steamReady;
 
@@ -75,8 +74,9 @@ namespace StbcRevival
             // stands still while a level loads (a slow PC's mission load can pass the usual 30 s).
             Server = new LoadBalancingServer(new ServerConfig { Directory = directory, IdleTimeoutMs = 120000 });
             Server.IsBlocked = Blocklist.IsBlocked; // players you've blocked (here or in Steam) can't join your crews
-            relayHost = new RelayHost(Server, () => new PhotonCrypto(), (to, p) => Enqueue(ToClientChannel, to, p));
-            relayClient = new RelayClient((to, p) => Enqueue(ToHostChannel, to, p));
+            Relay.LooseEnabled = Plugin.SteamLoose.Value;
+            relayHost = new RelayHost(Server, () => new PhotonCrypto(), (to, p, loose) => Enqueue(ToClientChannel, to, p, loose));
+            relayClient = new RelayClient((to, p, loose) => Enqueue(ToHostChannel, to, p, loose));
 
             VirtualSockets.Install(harmony);
             VirtualSockets.Connect = Connect;
@@ -177,26 +177,40 @@ namespace StbcRevival
         }
 
         // Photon can send from its background thread; Steam calls happen on the main thread only.
-        private static void Enqueue(int channel, ulong to, byte[] packet)
+        private struct Outgoing
+        {
+            public ulong To;
+            public byte[] Packet;
+            public bool Loose;
+        }
+
+        private static readonly Queue<Outgoing>[] outbox = { new Queue<Outgoing>(), new Queue<Outgoing>() };
+
+        private static void Enqueue(int channel, ulong to, byte[] packet, bool loose)
         {
             var q = outbox[channel - 1];
-            lock (q) q.Enqueue(new KeyValuePair<ulong, byte[]>(to, packet));
+            lock (q) q.Enqueue(new Outgoing { To = to, Packet = packet, Loose = loose });
         }
 
         // A send Steam refuses (its buffer to that player is full, or the session is still being made) used to be
         // logged and thrown away. The stream is taken as lossless by both ends, so that player silently missed a
         // spawn, a property or a host change, and stayed out of step until they rejoined. It's kept instead, with
         // everything for that player after it (the order matters), and tried again each frame. Still refused after
-        // HoldSeconds, the link is treated as lost, as when Steam itself reports the session failed.
+        // HoldSeconds, or with more than HoldBytes waiting, the link is treated as lost, as when Steam itself
+        // reports the session failed.
         private const float HoldSeconds = 8f;
+        private const int HoldBytes = 8 * 1024 * 1024;
+        private const int SteamUnreliableMax = 1200;
 
         private sealed class Held
         {
             public readonly Queue<byte[]> Packets = new Queue<byte[]>();
             public float Since;
+            public int Bytes;
         }
 
         private static readonly Dictionary<ulong, Held>[] held = { new Dictionary<ulong, Held>(), new Dictionary<ulong, Held>() };
+        private static int looseSent, looseRefused;
 
         private static bool SendNow(int channel, ulong to, byte[] packet)
         {
@@ -216,16 +230,16 @@ namespace StbcRevival
                     foreach (var to in waiting.Keys.ToArray())
                     {
                         var h = waiting[to];
-                        while (h.Packets.Count > 0 && SendNow(channel, to, h.Packets.Peek())) h.Packets.Dequeue();
+                        while (h.Packets.Count > 0 && SendNow(channel, to, h.Packets.Peek())) h.Bytes -= h.Packets.Dequeue().Length;
                         if (h.Packets.Count == 0)
                         {
                             waiting.Remove(to);
                             Plugin.Log.LogInfo($"Steam mode: sending to {to} again after {now - h.Since:F1} s");
                         }
-                        else if (now - h.Since > HoldSeconds)
+                        else if (now - h.Since > HoldSeconds || h.Bytes > HoldBytes)
                         {
                             waiting.Remove(to);
-                            Plugin.Log.LogWarning($"Steam mode: send to {to} failed for {HoldSeconds:F0} s ({h.Packets.Count} packets): link treated as lost");
+                            Plugin.Log.LogWarning($"Steam mode: send to {to} failed for {now - h.Since:F1} s ({h.Packets.Count} packets, {h.Bytes / 1024} KB): link treated as lost");
                             relayHost.PeerLost(to);
                             relayClient.PeerLost(to);
                         }
@@ -234,21 +248,48 @@ namespace StbcRevival
                 var q = outbox[channel - 1];
                 while (true)
                 {
-                    KeyValuePair<ulong, byte[]> item;
+                    Outgoing item;
                     lock (q)
                     {
                         if (q.Count == 0) break;
                         item = q.Dequeue();
                     }
-                    if (waiting.TryGetValue(item.Key, out var behind)) { behind.Packets.Enqueue(item.Value); continue; }
-                    if (SendNow(channel, item.Key, item.Value)) continue;
-                    var first = new Held { Since = now };
-                    first.Packets.Enqueue(item.Value);
-                    waiting[item.Key] = first;
-                    Plugin.Log.LogWarning($"Steam mode: send to {item.Key} failed: kept, and tried again");
+                    // A loose packet (a frame Photon sends unreliably: positions, mostly) goes over Steam's unreliable
+                    // channel, off the ordered stream: one late packet no longer holds up everything behind it. It
+                    // isn't kept or tried again; the next one replaces it.
+                    if (item.Loose && item.Packet.Length <= SteamUnreliableMax)
+                    {
+                        if (SteamNetworking.SendP2PPacket(new CSteamID(item.To), item.Packet, (uint)item.Packet.Length, EP2PSend.k_EP2PSendUnreliable, channel))
+                        {
+                            Link(item.To).Sent(item.Packet.Length);
+                            looseSent++;
+                        }
+                        else looseRefused++;
+                        continue;
+                    }
+                    if (waiting.TryGetValue(item.To, out var behind))
+                    {
+                        behind.Packets.Enqueue(item.Packet);
+                        behind.Bytes += item.Packet.Length;
+                        continue;
+                    }
+                    if (SendNow(channel, item.To, item.Packet)) continue;
+                    var first = new Held { Since = now, Bytes = item.Packet.Length };
+                    first.Packets.Enqueue(item.Packet);
+                    waiting[item.To] = first;
+                    Plugin.Log.LogWarning($"Steam mode: send to {item.To} failed: kept, and tried again");
                 }
             }
+            if (now >= nextLooseReport)
+            {
+                nextLooseReport = now + 60f;
+                if (looseSent > 0 || looseRefused > 0)
+                    Plugin.Log.LogInfo($"Steam mode: {looseSent} packets sent unreliably in the last minute" + (looseRefused > 0 ? $", {looseRefused} refused" : ""));
+                looseSent = looseRefused = 0;
+            }
         }
+
+        private static float nextLooseReport;
 
         // ---- Rooms known from invites / friends ------------------------------------------------
 

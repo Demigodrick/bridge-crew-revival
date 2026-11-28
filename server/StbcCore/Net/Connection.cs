@@ -169,6 +169,11 @@ public sealed class Connection
         }
     }
 
+    private const byte RaiseEventOp = 253;
+
+    // The operation being handled on this thread raised its event unreliably.
+    [ThreadStatic] private static bool looseEvents;
+
     private void HandleMessage(byte[] rest)
     {
         if (rest[2] != 0xF3)
@@ -204,7 +209,11 @@ public sealed class Connection
         switch (type)
         {
             case 2:
-                handler.OnOperation(this, request);
+                // An event raised unreliably (the reliable flag of the client's frame is 0) is passed on to the
+                // others marked the same way, so a transport that can send it unreliably may.
+                looseEvents = rest[1] == 0 && request.OperationCode == RaiseEventOp;
+                try { handler.OnOperation(this, request); }
+                finally { looseEvents = false; }
                 break;
             case 6:
                 HandleInternal(request);
@@ -282,7 +291,7 @@ public sealed class Connection
         frame[0] = 0xFB;
         WriteInt32(frame, 1, frame.Length);
         frame[5] = 0; // channel
-        frame[6] = 1; // reliable (TCP: informational only)
+        frame[6] = (byte)(messageType == 4 && looseEvents ? 0 : 1); // reliable, or an event raised unreliably (TCP: informational only)
         frame[7] = 0xF3;
         frame[8] = messageType;
         Buffer.BlockCopy(body, 0, frame, 9, body.Length);
