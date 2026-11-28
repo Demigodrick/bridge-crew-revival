@@ -47,11 +47,11 @@ public sealed class SteamModeTests : IDisposable
 
         // The "Steam P2P" network between the two players.
         RelayClient? client = null;
-        relayHost = new RelayHost(hostServer, () => new Encryption(), (to, packet) =>
+        relayHost = new RelayHost(hostServer, () => new Encryption(), (to, packet, loose) =>
         {
             if (to == JoinerSteamId) client!.OnPacket(HostSteamId, packet, packet.Length);
         });
-        relayClient = client = new RelayClient((to, packet) =>
+        relayClient = client = new RelayClient((to, packet, loose) =>
         {
             if (to == HostSteamId) relayHost.OnPacket(JoinerSteamId, packet, packet.Length);
         });
