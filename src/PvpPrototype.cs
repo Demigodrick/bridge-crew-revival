@@ -447,7 +447,9 @@ namespace StbcRevival
         // other ship aren't drawn on yours (NJNHJKEPFAK: their actor number; AOLEJMABHPE: you; AOMGCCGDJJC: a bot).
         private static void HideOtherShipsAvatars()
         {
-            if (Bound == null) return;
+            // While on the bridge, whether or not your ship is still there: once it was destroyed this stopped, and
+            // its crew saw the other ship's players in their seats until the match ended.
+            if (Bound == null && !wasOnBridge) return;
             string mine = PvpShips.Mine;
             foreach (var player in Tracked.All<NovaPlayerInfo>())
             {

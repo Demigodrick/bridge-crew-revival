@@ -203,6 +203,16 @@ namespace StbcRevival
             if (!Enabled)
             {
                 if (origins.Count > 0) origins.Clear();
+                // Off the bridge: this match's centres are let go, here and in what we publish. Kept, they went with us
+                // into the next match (the property stays with the player, from room to room), where their numbers
+                // could be the new host's.
+                if (recent.Count > 0 || published != null)
+                {
+                    recent.Clear();
+                    toldOrigins.Clear();
+                    if (!string.IsNullOrEmpty(published)) PhotonProps.Set(PvpShips.Me, OriginKey, "");
+                    published = null;
+                }
                 return;
             }
             float now = Time.realtimeSinceStartup;
@@ -240,11 +250,21 @@ namespace StbcRevival
             origins[id] = origin;
         }
 
+        // Only a centre its publisher can own is taken: plain numbers from the host, a player's own number from a game
+        // with its own space. The game makes whichever captain launches the host, so the host changes from match to
+        // match, and an earlier host's plain-numbered centres (still in their player property) overrode the new host's
+        // with the same number: the other ship's crew saw everything the host simulates in the wrong place.
+        private static readonly HashSet<string> toldOrigins = new HashSet<string>();
+
         private static void ReadOrigins()
         {
+            object master = typeof(NDIOGIGMPBH).GetMethod("get_masterClient", BindingFlags.Public | BindingFlags.Static)?.Invoke(null, null);
+            int masterActor = master == null ? -1 : PvpShips.Actor(master);
             foreach (var player in PvpShips.AllPlayers)
             {
-                if (!(PvpShips.Props(player)?[OriginKey] is string value)) continue;
+                if (!(PvpShips.Props(player)?[OriginKey] is string value) || value.Length == 0) continue;
+                int actor = PvpShips.Actor(player);
+                int taken = 0, refused = 0;
                 foreach (var entry in value.Split(';'))
                 {
                     var parts = entry.Split(',');
@@ -252,8 +272,15 @@ namespace StbcRevival
                         && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
                         && double.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double y)
                         && double.TryParse(parts[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double z))
-                        origins[id] = new Vector3d(x, y, z);
+                    {
+                        int owner = id >> ActorShift;
+                        if (owner == actor || (owner == 0 && actor == masterActor)) { origins[id] = new Vector3d(x, y, z); taken++; }
+                        else refused++;
+                    }
                 }
+                if (toldOrigins.Add($"{actor}:{taken > 0}:{refused > 0}:{actor == masterActor}"))
+                    Plugin.Log.LogInfo($"PvP: [space] player {actor}{(actor == masterActor ? " (the host)" : "")} publishes {taken} centre(s) of its own"
+                                       + (refused > 0 ? $", and {refused} that aren't its own (left from an earlier match): not used" : ""));
             }
         }
 
