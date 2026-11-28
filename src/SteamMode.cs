@@ -183,10 +183,54 @@ namespace StbcRevival
             lock (q) q.Enqueue(new KeyValuePair<ulong, byte[]>(to, packet));
         }
 
+        // A send Steam refuses (its buffer to that player is full, or the session is still being made) used to be
+        // logged and thrown away. The stream is taken as lossless by both ends, so that player silently missed a
+        // spawn, a property or a host change, and stayed out of step until they rejoined. It's kept instead, with
+        // everything for that player after it (the order matters), and tried again each frame. Still refused after
+        // HoldSeconds, the link is treated as lost, as when Steam itself reports the session failed.
+        private const float HoldSeconds = 8f;
+
+        private sealed class Held
+        {
+            public readonly Queue<byte[]> Packets = new Queue<byte[]>();
+            public float Since;
+        }
+
+        private static readonly Dictionary<ulong, Held>[] held = { new Dictionary<ulong, Held>(), new Dictionary<ulong, Held>() };
+
+        private static bool SendNow(int channel, ulong to, byte[] packet)
+        {
+            if (!SteamNetworking.SendP2PPacket(new CSteamID(to), packet, (uint)packet.Length, EP2PSend.k_EP2PSendReliable, channel)) return false;
+            Link(to).Sent(packet.Length);
+            return true;
+        }
+
         private static void Flush()
         {
+            float now = Time.realtimeSinceStartup;
             for (int channel = ToHostChannel; channel <= ToClientChannel; channel++)
             {
+                var waiting = held[channel - 1];
+                if (waiting.Count > 0)
+                {
+                    foreach (var to in waiting.Keys.ToArray())
+                    {
+                        var h = waiting[to];
+                        while (h.Packets.Count > 0 && SendNow(channel, to, h.Packets.Peek())) h.Packets.Dequeue();
+                        if (h.Packets.Count == 0)
+                        {
+                            waiting.Remove(to);
+                            Plugin.Log.LogInfo($"Steam mode: sending to {to} again after {now - h.Since:F1} s");
+                        }
+                        else if (now - h.Since > HoldSeconds)
+                        {
+                            waiting.Remove(to);
+                            Plugin.Log.LogWarning($"Steam mode: send to {to} failed for {HoldSeconds:F0} s ({h.Packets.Count} packets): link treated as lost");
+                            relayHost.PeerLost(to);
+                            relayClient.PeerLost(to);
+                        }
+                    }
+                }
                 var q = outbox[channel - 1];
                 while (true)
                 {
@@ -196,9 +240,12 @@ namespace StbcRevival
                         if (q.Count == 0) break;
                         item = q.Dequeue();
                     }
-                    if (!SteamNetworking.SendP2PPacket(new CSteamID(item.Key), item.Value, (uint)item.Value.Length, EP2PSend.k_EP2PSendReliable, channel))
-                        Plugin.Log.LogWarning($"Steam mode: send to {item.Key} failed");
-                    else Link(item.Key).Sent(item.Value.Length);
+                    if (waiting.TryGetValue(item.Key, out var behind)) { behind.Packets.Enqueue(item.Value); continue; }
+                    if (SendNow(channel, item.Key, item.Value)) continue;
+                    var first = new Held { Since = now };
+                    first.Packets.Enqueue(item.Value);
+                    waiting[item.Key] = first;
+                    Plugin.Log.LogWarning($"Steam mode: send to {item.Key} failed: kept, and tried again");
                 }
             }
         }

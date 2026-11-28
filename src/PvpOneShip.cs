@@ -51,6 +51,24 @@ namespace StbcRevival
             if (answer != null) harmony.Patch(answer, prefix: new HarmonyMethod(typeof(PvpOneShip), nameof(ReturnAnswer_Prefix)));
             if (refresh == null || answer == null || returnButton == null) missing.Add("the pause menu's return to the briefing room");
 
+            var restart = pause == null ? null : AccessTools.Method(pause, "GAPKMDIDCII");        // ConfirmRestartMission
+            var restartAnswer = pause == null ? null : AccessTools.Method(pause, "NGFMCDKDPGA");  // OnRestartMissionAnswer
+            if (restart != null) harmony.Patch(restart, prefix: new HarmonyMethod(typeof(PvpOneShip), nameof(Restart_Prefix)));
+            if (restartAnswer != null) harmony.Patch(restartAnswer, prefix: new HarmonyMethod(typeof(PvpOneShip), nameof(RestartAnswer_Prefix)));
+            if (restart == null || restartAnswer == null) missing.Add("the pause menu's restart");
+
+            var results = typeof(MissionResultManager);
+            resultList = AccessTools.Property(results, "ILODNAMDDCA");   // MissionResults
+            resultStatus = AccessTools.Property(results, "GPJGLFHMNJO"); // MissionStatus
+            var resultsRead = AccessTools.Method(results, "NetworkDeserialize");
+            var missionOver = AccessTools.Method(results, "IGLLEHHFCGO"); // OnMissionOverEvent
+            if (resultList != null && resultStatus != null && resultsRead != null)
+            {
+                harmony.Patch(resultsRead, postfix: new HarmonyMethod(typeof(PvpOneShip), nameof(Result_Postfix)));
+                if (missionOver != null) harmony.Patch(missionOver, postfix: new HarmonyMethod(typeof(PvpOneShip), nameof(Result_Postfix)));
+            }
+            else missing.Add("the match result");
+
             var stationChanged = AccessTools.Method(typeof(TargetingPanelUI), "LKDCCNPGGOI");  // OnPlayerStationChanged
             var consoleChanged = AccessTools.Method(typeof(TargetingPanelUI), "NKFMHMLDCGA");  // OnPlayerConsoleChangedEvent
             previousStation = AccessTools.Property(AccessTools.TypeByName("HHMOGCCMABB"), "HLKBPPDDMGM"); // PlayerStationChangedEvent.PreviousStation
@@ -115,6 +133,60 @@ namespace StbcRevival
             if (!__0 || !On || !OnBridge || IsMaster) return true;
             Plugin.Log.LogInfo("PvP: Return To Briefing Room refused: only the host ends a PvP match");
             return false;
+        }
+
+        // Restart Mission is ship A's captain's alone (the host's), and starts the match again for both crews without
+        // the clean-up that leaving the bridge does: not in a PvP match. The host returns to the briefing room and
+        // launches again instead.
+        private static bool Restart_Prefix()
+        {
+            if (!On || !OnBridge) return true;
+            Plugin.Log.LogInfo("PvP: Restart Mission refused in a PvP match");
+            RoomBrowser.Show("A PvP match can't be restarted. Return to the briefing room and launch again.");
+            return false;
+        }
+
+        private static bool RestartAnswer_Prefix(bool __0) => !__0 || !On || !OnBridge;
+
+        // ---- The result -------------------------------------------------------------------------------------------
+
+        // The result is worked out on the host ("Ship B destroyed: ship A wins", a success if the host's ship won) and
+        // sent to every game as it is: ship B's crew read a failure when they won, and a success when they lost. Each
+        // game reads it for its own ship.
+        private static PropertyInfo resultList, resultStatus;
+        private static readonly System.Text.RegularExpressions.Regex ResultLine =
+            new System.Text.RegularExpressions.Regex("^Ship [AB] destroyed: ship ([AB]) wins$");
+
+        private static void Result_Postfix(MissionResultManager __instance)
+        {
+            try
+            {
+                if (!PvpLobby.InPvpRoom || !(resultList.GetValue(__instance, null) is System.Collections.IEnumerable lines)) return;
+                string mine = PvpShips.Mine;
+                if (mine == null) return;
+                foreach (var line in lines)
+                {
+                    if (line == null) continue;
+                    var text = Traverse.Create(line).Field("MissionResultString");
+                    var match = ResultLine.Match(text.GetValue<string>() ?? "");
+                    if (!match.Success) continue;
+                    bool won = match.Groups[1].Value == mine;
+                    var success = Traverse.Create(line).Field("WasSuccess");
+                    if (success.GetValue<bool>() != won)
+                    {
+                        success.SetValue(won);
+                        if (told.Add("result")) Plugin.Log.LogInfo($"PvP: the result reads as a {(won ? "win" : "loss")} here: we're ship {mine}");
+                    }
+                    // The match's own status, once it's over (success or failure; not while it runs, or when it was ended).
+                    string status = resultStatus.GetValue(__instance, null)?.ToString();
+                    if (status == "success" || status == "failure")
+                        resultStatus.SetValue(__instance, Enum.Parse(resultStatus.PropertyType, won ? "success" : "failure"), null);
+                }
+            }
+            catch (Exception e)
+            {
+                if (told.Add("resulterror")) Plugin.Log.LogWarning("PvP: the match result: " + e.Message);
+            }
         }
 
         // ---- Targeting panels -------------------------------------------------------------------------------------
