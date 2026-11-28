@@ -39,6 +39,8 @@ namespace StbcRevival
                 return;
             }
             harmony.Patch(enable, prefix: new HarmonyMethod(typeof(EnemyAiTuning), nameof(Enabled_Prefix)));
+            var fire = AccessTools.DeclaredMethod(typeof(Sector.Spacecraft.NPCTorpedoGroup), "Fire");
+            if (fire != null) harmony.Patch(fire, postfix: new HarmonyMethod(typeof(EnemyAiTuning), nameof(Fire_Postfix)));
             Plugin.Log.LogInfo("Enemy AI tuning: patched (unused weapons get attack patterns)");
         }
 
@@ -47,6 +49,25 @@ namespace StbcRevival
             if (__instance == null) return;
             try { AddUnusedWeaponPatterns(__instance); }
             catch (Exception e) { Plugin.Log.LogWarning("Enemy AI tuning: patterns: " + e.Message); }
+        }
+
+        // A mine laid: logged once per mine-laying run (a run drops one every 4 s for 20 s), so it can be told apart
+        // from a game that never had one.
+        private static readonly Dictionary<int, float> lastMineLog = new Dictionary<int, float>();
+
+        private static void Fire_Postfix(Sector.Spacecraft.NPCTorpedoGroup __instance)
+        {
+            try
+            {
+                if (__instance == null || __instance.FCBJFOCMKEA != Sector.Spacecraft.MDMEPIGBOFJ.Mine) return;
+                var ship = __instance.GetComponentInParent<AI.AgentShip>();
+                int id = ship != null ? ship.GetInstanceID() : 0;
+                float now = Time.time;
+                if (lastMineLog.TryGetValue(id, out float then) && now - then < 30f) return;
+                lastMineLog[id] = now;
+                Plugin.Log.LogInfo($"Enemy AI: {(ship != null ? ship.name : "a ship")} is laying mines");
+            }
+            catch { }
         }
 
         // ---- Sniper beams and mines ------------------------------------------------------------------------------------
