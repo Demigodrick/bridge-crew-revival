@@ -49,7 +49,10 @@ namespace StbcRevival
                 return;
             }
             harmony.Patch(playerState, prefix: new HarmonyMethod(typeof(PvpConsoleState), nameof(PlayerState_Prefix)), finalizer: new HarmonyMethod(typeof(PvpConsoleState), nameof(Sender_Finalizer)));
-            harmony.Patch(unmanned, prefix: new HarmonyMethod(typeof(PvpConsoleState), nameof(Unmanned_Prefix)), finalizer: new HarmonyMethod(typeof(PvpConsoleState), nameof(Sender_Finalizer)));
+            // Before PvpConsoles' prefix on the same method, which does the reading itself: registered after it at the
+            // same priority, this ran once the consoles had already been read, with the sender's type unknown (wrong
+            // by 5 bytes for tactical and 1 for engineering between the original Enterprise and another bridge).
+            harmony.Patch(unmanned, prefix: new HarmonyMethod(typeof(PvpConsoleState), nameof(Unmanned_Prefix)) { priority = Priority.First }, finalizer: new HarmonyMethod(typeof(PvpConsoleState), nameof(Sender_Finalizer)));
             harmony.Patch(helm, prefix: new HarmonyMethod(typeof(PvpConsoleState), nameof(Helm_Prefix)));
             harmony.Patch(tactical, prefix: new HarmonyMethod(typeof(PvpConsoleState), nameof(Tactical_Prefix)));
             harmony.Patch(engineering, prefix: new HarmonyMethod(typeof(PvpConsoleState), nameof(Engineering_Prefix)));
