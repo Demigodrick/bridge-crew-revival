@@ -93,6 +93,14 @@ namespace StbcRevival.Missions
         /// <summary>Assignments completed in the patrol running now (Patrol never ends by itself: quitting it after
         /// at least one counts as a success, RevivalMissions.EndRequest_Prefix).</summary>
         internal static int Completed;
+        /// <summary>Assignments failed or abandoned in the patrol running now (kept in a Patrol save).</summary>
+        internal static int Failed;
+        /// <summary>The system the ship is in (its SystemRoot name, as a save keeps it).</summary>
+        internal static string SystemNow;
+        /// <summary>A space station within repair range while an assignment is on offer, else null (the save question).</summary>
+        internal static string DockedAt;
+        /// <summary>An assignment is on offer and not yet accepted.</summary>
+        internal static bool BetweenAssignments;
         private bool succeeded, abandoned;
         private Map.SystemRoot jobSystem;
         private BodyRef site;      // where the assignment is: a body of the system, or the player if none was found
@@ -101,8 +109,18 @@ namespace StbcRevival.Missions
 
         public override void StartScript()
         {
-            Completed = 0;
+            Completed = Failed = 0;
+            SystemNow = DockedAt = null;
+            BetweenAssignments = false;
+            var saved = PatrolRun.Continuing;
+            if (saved != null)
+            {
+                completed = Completed = saved.Completed;
+                failed = Failed = saved.Failed;
+                Plugin.Log.LogInfo($"Patrol: continuing a saved patrol: {completed} done, {failed} failed");
+            }
             PatrolWarfareAggro.Clear(); // from a patrol quit mid-battle
+            PatrolRun.Started();
             StbcRevival.Science.ScienceSession.PatrolStarted();
             player = Objective.FFKKADIEOGP;
             Objective.AddStep("patrol", Task.MFLJBKCDBMC.WithSubtaskCoroutine(Patrol));
@@ -143,10 +161,13 @@ namespace StbcRevival.Missions
                 yield return Task.BCJDEKKIHDD.AddMarker(new[] { target });
 
                 // Until they're there: repairs at stations.
+                BetweenAssignments = true;
                 while (Objective.KALBLMGFNIN != target)
                 {
                     yield return Task.KNMMMJOOBHC.WithTime(2f);
-                    if (NearStation() is string station && UnityEngine.Time.time - lastRepair > RepairCooldown)
+                    SystemNow = Objective.KALBLMGFNIN?.SystemName;
+                    DockedAt = NearStation();
+                    if (DockedAt is string station && UnityEngine.Time.time - lastRepair > RepairCooldown)
                     {
                         lastRepair = UnityEngine.Time.time;
                         yield return LastStandWaves.RepairAndRestock(Task, player, "Patrol");
@@ -158,6 +179,8 @@ namespace StbcRevival.Missions
                 }
 
                 // Accepted.
+                BetweenAssignments = false;
+                DockedAt = null;
                 yield return Task.BCJDEKKIHDD.RemoveAllMarkers();
                 yield return Task.NECMCDDOFJB.RemoveSubDirective(Directive, repairs);
                 yield return Task.NECMCDDOFJB.RemoveSubDirective(Directive, offer);
@@ -181,6 +204,7 @@ namespace StbcRevival.Missions
 
                 if (succeeded) { completed++; StbcRevival.Science.ScienceSession.AssignmentCompleted(); } else failed++;
                 Completed = completed;
+                Failed = failed;
                 Plugin.Log.LogInfo($"Patrol: {JobName(job)} {(succeeded ? "complete" : abandoned ? "abandoned" : "failed")}; {completed} done, {failed} failed");
                 ResultRow(completed);
                 yield return Task.OKLDNLKLLFJ.WithGroup("State_Group_Mus_Dyn").WithState("Explore");

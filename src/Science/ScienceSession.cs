@@ -70,7 +70,8 @@ namespace StbcRevival.Science
         {
             if (!IsHost) return;
             patrolSeen = true;
-            Ledger = TestLedger() ?? new Ledger { On = SciencePlacement.HasForCurrentBridge || (Plugin.ScienceOn != null && Plugin.ScienceOn.Value) };
+            bool on = SciencePlacement.HasForCurrentBridge || (Plugin.ScienceOn != null && Plugin.ScienceOn.Value);
+            Ledger = TestLedger() ?? SavedLedger(on) ?? new Ledger { On = on };
             Board = new ScanBoard();
             adopted = true; // ours now: not to be replaced by what the room still holds
             sentLedger = sentBoard = null;
@@ -78,6 +79,17 @@ namespace StbcRevival.Science
             nextPublish = 0f;
             Active = Ledger.On;
             Plugin.Log.LogInfo("Science console: " + (Ledger.On ? "on" : "off") + " for this Patrol");
+        }
+
+        // A continued Patrol save's totals; on or off by this bridge, never by what the save says. Null without one.
+        private static Ledger SavedLedger(bool on)
+        {
+            string wire = StbcRevival.Missions.PatrolRun.Continuing?.Ledger;
+            if (string.IsNullOrEmpty(wire)) return null;
+            Ledger l = Ledger.FromWire(wire);
+            l.On = on;
+            Plugin.Log.LogInfo("Science console: continuing the saved totals " + l.ToWire());
+            return l;
         }
 
         // [Debug] ScienceLedger: a ledger to start the Patrol with (switched on), or null when unset or not a ledger.
