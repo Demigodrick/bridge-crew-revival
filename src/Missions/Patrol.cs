@@ -336,7 +336,7 @@ namespace StbcRevival.Missions
             var raiders = new List<BodyRef>();
             foreach (var step in SpawnRaiders(RaiderCount(), raiders, player, around: site, distance: 3000f, spread: 4000, attack: false)) yield return step;
             yield return Task.BCJDEKKIHDD.AddMarker(raiders.ToArray());
-            foreach (var step in UntilClose(site)) yield return step;
+            foreach (var step in UntilClose(site, raiders)) yield return step;
             if (!abandoned)
             {
                 yield return Task.OKLDNLKLLFJ.WithGroup("State_Group_Mus_Dyn").WithState("Tension");
@@ -1218,13 +1218,22 @@ namespace StbcRevival.Missions
                 yield return Task.NDFEDBHFGFB.TellAI(ship).ToAddObjectives(random.Next(3) == 0 ? player : targets[random.Next(targets.Count)]).OfObjectiveType(AIObjective.Attack);
         }
 
-        // Waits until the player is within EngageRange of the body (or has left the system).
-        private IEnumerable<Step> UntilClose(BodyRef body)
+        // Waits until the player is within EngageRange of the body's surface (or has left the system), or, given the
+        // raiders there, until they're all gone: met and beaten on the way in, they never wait for you at the site.
+        // From the surface, not the centre: a site can be as big as the range (an anomaly 20 km across), and from its
+        // centre a hunt there never began, its raiders destroyed and the assignment waiting on.
+        private IEnumerable<Step> UntilClose(BodyRef body, List<BodyRef> raiders = null)
         {
             if (body == player) yield break;
-            double d;
-            while (!Abandoned() && (d = Distance(player, body)) > EngageRange && d != double.MaxValue) // MaxValue: unknown, go ahead
+            float started = UnityEngine.Time.time;
+            while (!Abandoned())
+            {
+                double d = Distance(player, body);
+                if (d == double.MaxValue) yield break; // unknown: go ahead
+                if (d - Radius(body) <= EngageRange) yield break;
+                if (raiders != null && UnityEngine.Time.time - started >= 10f && Remaining(raiders, false) == 0) yield break;
                 yield return Task.KNMMMJOOBHC.WithTime(2f);
+            }
         }
 
         // A distance from a body's surface, not its centre (3 km from a planet's or asteroid's centre is inside it).
