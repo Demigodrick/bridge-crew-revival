@@ -133,10 +133,19 @@ namespace StbcRevival
         }
 
         // A join that fails while regrouping (the next host isn't ready, or is being skipped): no popup.
-        private static void SetError_Prefix(object[] __args)
+        // (A change made through __args to a by-value argument never reaches the game, and the response's type has
+        // no name we can write: the game's method is called again with the response changed, and this call dropped.)
+        private static bool settingError;
+
+        private static bool SetError_Prefix(object[] __args, MethodBase __originalMethod)
         {
-            if (!Regrouping || __args[0]?.ToString() != "RoomJoinFailed" || __args[1] == null) return;
-            __args[1] = Enum.Parse(__args[1].GetType(), "None");
+            if (settingError || !Regrouping || __args[0]?.ToString() != "RoomJoinFailed" || __args[1] == null) return true;
+            var quiet = (object[])__args.Clone();
+            quiet[1] = Enum.Parse(__args[1].GetType(), "None");
+            settingError = true;
+            try { __originalMethod.Invoke(null, quiet); }
+            finally { settingError = false; }
+            return false;
         }
 
         /// <summary>From SteamMode: the link to this host closed from their end.</summary>
