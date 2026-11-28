@@ -75,6 +75,9 @@ namespace StbcRevival
         {
             var room = Patches.PhotonNetworkType?.GetMethod("get_room", Static)?.Invoke(null, null);
             if (room == null) return;
+            // A host that took over mid-room carries on from the last line it played as a crew member: numbered from 1
+            // again, its lines were below what everyone had already played and were dropped.
+            if (sequence < applied) sequence = applied;
             var line = string.Join(Fields.ToString(), new[] { (++sequence).ToString(), ship, kind }.Concat(values.Select(Clean)).ToArray());
             sent.Add(line);
             if (sent.Count > Kept) sent.RemoveAt(0);
