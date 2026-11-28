@@ -424,14 +424,15 @@ namespace StbcRevival
 
         // The master hands out the game server address it sees itself as (behind Docker or NAT that's an
         // internal IP). stbc-server serves both roles on one port, so go back to the configured address.
-        private static void PeerConnect_Prefix(object[] __args)
+        // (By reference: a change made through __args to a by-value argument never reaches the game.)
+        private static void PeerConnect_Prefix(ref string __0, object __1)
         {
-            if (__args[1]?.ToString() != "GameServer")
+            if (__1?.ToString() != "GameServer")
                 return;
             var address = $"{Plugin.Server.Value.Trim()}:{Plugin.Port.Value}";
-            if (!Equals(__args[0], address))
-                Plugin.Log.LogInfo($"Game server {__args[0]} -> {address}");
-            __args[0] = address;
+            if (!Equals(__0, address))
+                Plugin.Log.LogInfo($"Game server {__0} -> {address}");
+            __0 = address;
         }
 
         private static void Connect_Prefix(MethodBase __originalMethod)
