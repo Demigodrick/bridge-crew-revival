@@ -273,11 +273,11 @@ namespace StbcRevival
                 + "when this is set. Set, they're taken once on your first shuttle visit if missing or out of date, and again when "
                 + "you press the key on the shuttle or in the briefing room. None (the default): no pictures.");
             StbcRevival.Galaxy.GalaxyCatalogue.MigrateOldKey(Config, PictureKey);
-            GalaxyRegionName = Config.Bind("Galaxy", "Region", "jagged-sword",
-                "The second sector beyond the Trench: a galaxy file in BepInEx/galaxies, by name (\"jagged-sword\" for "
-                + "jagged-sword.json, the one the mod comes with). Its systems are added after the Trench's for Revival Patrol and "
-                + "Free Roam, when everyone in the crew has the same file (the host is told who hasn't). Empty: off, the Trench "
-                + "as the game has it.");
+            // The second sector (Jagged Sword) is part of the mod: always on. This replaces [Galaxy] Region, which some
+            // players had emptied (off); it's no longer read.
+            GalaxyRegionName = Config.Bind("Debug", "GalaxyRegion", "",
+                "Testing only: another galaxy file in BepInEx/galaxies, by name, as the second sector beyond the Trench, instead "
+                + "of jagged-sword (the one the mod comes with). Empty: jagged-sword.");
             TestPatrolAssignment = Config.Bind("Debug", "TestPatrolAssignment", "",
                 new BepInEx.Configuration.ConfigDescription(
                     "Testing only: every assignment Patrol offers is this one, when you host. Empty: Starfleet's usual mix "
