@@ -156,9 +156,14 @@ namespace StbcRevival
         {
             if (!OtherShipThanHost()) return true;
             int count = 0, index = 0, arg = 0;
-            int[] order = null;
             __0.ReadInt(ref count);
-            __0.ReadIntArray(ref order, (uint)Math.Max(0, count));
+            // The reader copies into the array it's given and makes none: handed null, it threw on every game crewing
+            // the other ship than the host's, each time this state came (every bridge load, every lost red shirt), and
+            // the rest of that message went with it: the transporter and hacking state next in it, and whatever
+            // followed in the same packet.
+            if (count < 0 || count > 4096) { __result = false; return false; }
+            var order = new int[count];
+            __0.ReadIntArray(ref order, (uint)count);
             __0.ReadInt(ref index);
             __0.ReadInt(ref arg);
             __result = !__0.OKCBBENHIBC; // HasError
