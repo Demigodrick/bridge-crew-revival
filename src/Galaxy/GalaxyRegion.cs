@@ -11,7 +11,8 @@ using Tag = BLECEHNPNBH;
 namespace StbcRevival.Galaxy
 {
     /// <summary>
-    /// [Galaxy] Region: the systems of a galaxy file (BepInEx/galaxies/&lt;Region&gt;.json) added after the Trench's own,
+    /// The second sector, always on: the systems of a galaxy file (BepInEx/galaxies/jagged-sword.json, the mod's own;
+    /// [Debug] GalaxyRegion names another for testing) added after the Trench's own,
     /// for Revival Patrol and Free Roam on the Trench.
     ///
     /// The hook is a prefix on SectorMap.AssignSystemIds (called from SectorMap.Awake when the bridge instantiates the
@@ -62,7 +63,16 @@ namespace StbcRevival.Galaxy
         /// <summary>The map hook has decided for the mission being flown (cleared off the bridge).</summary>
         internal static bool DecidedThisMission { get; private set; }
 
-        internal static string ConfigName => (Plugin.GalaxyRegionName?.Value ?? "").Trim();
+        /// <summary>The second sector's file name: jagged-sword, the mod's own, always (unless [Debug] GalaxyRegion names another).</summary>
+        internal const string DefaultRegion = "jagged-sword";
+        internal static string ConfigName
+        {
+            get
+            {
+                var test = (Plugin.GalaxyRegionName?.Value ?? "").Trim();
+                return test.Length > 0 ? test : DefaultRegion;
+            }
+        }
 
         // The Trench asset seen, its own links (captured before anything was appended) and the region built for it.
         private static Map.SectorRoot keptFor;
@@ -284,7 +294,7 @@ namespace StbcRevival.Galaxy
 
             string hostHash = GalaxyRoom.HostHash;
             if (wants && GalaxyRoom.IsHost && own == "" && ConfigName != "")
-                Plugin.Log.LogWarning(P + $"[Galaxy] Region is '{ConfigName}' but there's no {FilePath() ?? "file"}; the Trench only");
+                Plugin.Log.LogWarning(P + $"the second sector '{ConfigName}' has no file: {FilePath() ?? "file"}; the Trench only");
             var players = GalaxyRoom.Players();
             string name = !string.IsNullOrEmpty(GalaxyRoom.HostRegionName) ? GalaxyRoom.HostRegionName : RegionName;
             if (string.IsNullOrEmpty(name)) name = "The galaxy region";

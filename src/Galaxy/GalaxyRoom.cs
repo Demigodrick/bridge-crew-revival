@@ -132,7 +132,7 @@ namespace StbcRevival.Galaxy
 
         internal static string CantBuildMessage(string region) =>
             $"This crew is on a mission in {(string.IsNullOrEmpty(region) ? "a galaxy region" : region)}, a galaxy region you don't have "
-            + "(or yours is a different version). Get the host's galaxy file into BepInEx/galaxies and set [Galaxy] Region to it, "
+            + "(or yours is a different version). Update Bridge Crew Revival to the host's version, "
             + "or join when the crew is back in the briefing room.";
 
         /// <summary>The host's region name, from the room; null alone or hosting.</summary>
