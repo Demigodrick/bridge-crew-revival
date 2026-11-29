@@ -52,8 +52,39 @@ namespace StbcRevival.Galaxy
             }
         }
 
-        /// <summary>This PC's galaxy file hash, "" when no region is set or its file is missing.</summary>
+        /// <summary>
+        /// The galaxy file this PC flies with: in someone else's crew, the host's once it has come (GalaxyShare), so every
+        /// player flies the host's sector whatever their own folder holds; otherwise this PC's own. Its hash, "" for none.
+        /// </summary>
         internal static string OwnHash
+        {
+            get
+            {
+                string file = FileHash;
+                if (GalaxyShare.Hash != null && GalaxyShare.Text != null)
+                {
+                    if (ownHash != GalaxyShare.Hash)
+                    {
+                        ownHash = GalaxyShare.Hash;
+                        ownText = GalaxyShare.Text;
+                        try { ownName = GalaxyFile.Parse(ownText).Name; } catch (FormatException) { ownName = null; }
+                    }
+                    return ownHash;
+                }
+                if (ownHash != file)
+                {
+                    ownHash = file;
+                    ownText = fileText;
+                    ownName = fileName;
+                }
+                return ownHash;
+            }
+        }
+
+        private static string fileHash = "", fileText, fileName;
+
+        /// <summary>This PC's own galaxy file's hash, "" when it's missing (re-read when it changes).</summary>
+        internal static string FileHash
         {
             get
             {
@@ -64,9 +95,9 @@ namespace StbcRevival.Galaxy
                     {
                         hashedPath = path;
                         hashedLength = -1;
-                        ownHash = "";
-                        ownText = null;
-                        return ownHash;
+                        fileHash = "";
+                        fileText = null;
+                        return fileHash;
                     }
                     var info = new FileInfo(path);
                     if (path != hashedPath || info.LastWriteTimeUtc != hashedTime || info.Length != hashedLength)
@@ -75,19 +106,19 @@ namespace StbcRevival.Galaxy
                         hashedTime = info.LastWriteTimeUtc;
                         hashedLength = info.Length;
                         string json = File.ReadAllText(path);
-                        ownHash = GalaxyFile.Hash(json);
-                        ownText = json;
-                        try { ownName = GalaxyFile.Parse(json).Name; }
-                        catch (FormatException) { ownName = null; } // the region build logs what's wrong
+                        fileHash = GalaxyFile.Hash(json);
+                        fileText = json;
+                        try { fileName = GalaxyFile.Parse(json).Name; }
+                        catch (FormatException) { fileName = null; } // the region build logs what's wrong
                     }
                 }
                 catch (Exception e)
                 {
                     Plugin.Log.LogWarning(P + "reading the galaxy file: " + e.Message);
-                    ownHash = "";
-                    ownText = null;
+                    fileHash = "";
+                    fileText = null;
                 }
-                return ownHash;
+                return fileHash;
             }
         }
 
@@ -198,7 +229,10 @@ namespace StbcRevival.Galaxy
                 return; // PUN is leaving: no second leave from the checks below
             }
 
-            // Our hash in our player properties: kept locally out of a room, sent with the next join.
+            // The host's file, asked for when ours isn't it (in someone else's crew); then our hash in our player
+            // properties: kept locally out of a room, sent with the next join.
+            if (Room() != null && !IsHost) GalaxyShare.Update(RoomString(HashKey) ?? "", FileHash);
+            else GalaxyShare.Forget();
             string own = OwnHash;
             var me = photon.GetMethod("get_player", Static)?.Invoke(null, null);
             if (me != null && (Value(Props(me), HashKey) ?? "") != own) PhotonProps.Set(me, HashKey, own);
@@ -249,6 +283,7 @@ namespace StbcRevival.Galaxy
                 return;
             }
             if (joinedAt < 0 || Time.unscaledTime - joinedAt < 2f) return;
+            if (GalaxyShare.Waiting) return; // the host's file is on its way
             joinedAt = -1;
             var running = RunningDecision();
             if (running == null || running == Off || running == own) return;
