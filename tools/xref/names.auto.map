@@ -9465,6 +9465,7 @@ SVR.InputManager::CGOLEAMEHGB = _oVRHapticsClip?
 SVR.InputManager::DFEBOBMGMII = _point?
 SVR.InputManager::DJMCKFHDDGO = s_quaternions?
 SVR.InputManager::EANICDHAGIB = s_viveControllerStates?
+SVR.InputManager::FEAABBNOJLL = _vRControllerState_ts?
 SVR.InputManager::JKOEGLOEGKD = s_inputManager?
 SVR.InputManager::KLILKKBOLGP = _mouseCursorCustomize    # GetComponent
 SVR.InputManager::LFGAACMMBFC = _handTrackerOffsets?
