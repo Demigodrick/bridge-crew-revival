@@ -641,7 +641,15 @@ namespace StbcRevival
             foreach (var player in hiddenAvatars)
                 if (player != null) SetAvatarVisible(player, true);
             hiddenAvatars.Clear();
+            heldColliders.Clear(); // those of players who have gone
         }
+
+        // A hidden player's or bot's colliders, switched off with it and back on when it's shown. The captain's crew
+        // menu in VR opens for the crew bot being looked at, the nearest one the view's ray hits
+        // (LookAtSelection), and closes when another is: the other ship's bot for the same station sits unseen in
+        // the same chair as yours, so the look went from one to the other and the menu closed before a station
+        // could be picked. (The mouse's own boxes, "…_NonVRCrewBotCollider", are left as they are.)
+        private static readonly Dictionary<NovaPlayerInfo, List<Collider>> heldColliders = new Dictionary<NovaPlayerInfo, List<Collider>>();
 
         private static void SetAvatarVisible(NovaPlayerInfo player, bool visible)
         {
@@ -650,7 +658,20 @@ namespace StbcRevival
                 {
                     foreach (var renderer in pawn.GetComponentsInChildren<Renderer>(true)) renderer.enabled = visible;
                     foreach (var canvas in pawn.GetComponentsInChildren<Canvas>(true)) canvas.enabled = visible; // the name tag over their head
+                    if (visible) continue;
+                    foreach (var collider in pawn.GetComponentsInChildren<Collider>(true))
+                    {
+                        if (!collider.enabled || collider.name.EndsWith("NonVRCrewBotCollider", StringComparison.Ordinal)) continue;
+                        collider.enabled = false;
+                        if (!heldColliders.TryGetValue(player, out var held)) heldColliders[player] = held = new List<Collider>();
+                        held.Add(collider);
+                        if (toldShowing.Add(-2)) Plugin.Log.LogInfo("PvP: [seat] the other ship's players and bots can't be looked at or touched on your bridge either (their colliders are off while hidden)");
+                    }
                 }
+            if (!visible || !heldColliders.TryGetValue(player, out var back)) return;
+            foreach (var collider in back)
+                if (collider != null) collider.enabled = true;
+            heldColliders.Remove(player);
         }
 
         // As an AI ship's (AgentShip.OnHideShip, ShipFX.OnExplodingAction): its explosion where it was, then
