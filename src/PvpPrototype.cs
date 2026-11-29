@@ -318,12 +318,15 @@ namespace StbcRevival
                 nextAvatarCheck = Time.unscaledTime + 0.5f;
                 HideOtherShipsAvatars();
             }
+            WatchHidden();
+            DrawnBodiesReport();
             foreach (var ship in others)
             {
                 if (ship == null || exploded.Contains(ship)) continue;
                 var info = ship.GetTargetInfo();
                 if (info == null || info.GBNCJMFFIDI > 0f) continue;
                 exploded.Add(ship);
+                bodiesReportAt = Time.unscaledTime + 3f;
                 var crew = ship.GetComponent<AI.USSAegisCrew>();
                 if (crew != null) crew.enabled = false;
                 Explode(ship);
@@ -478,6 +481,132 @@ namespace StbcRevival
             }
         }
 
+        // Hidden players are checked twice a second, and something in the game switches their bodies back on in
+        // between: players reported the destroyed ship's crew sitting in their own crew's seats from the explosion
+        // to the end of the match, with nothing in the log (the once-a-match "drawn again" line had been used at the
+        // start). So the hiding is also held right before every camera draws: whatever switched a hidden player's
+        // renderers on during the frame, they're off again before anything is rendered.
+        private static Camera.CameraCallback holdHidden;
+        private static readonly List<Renderer> heldRenderers = new List<Renderer>();
+        private static readonly List<Canvas> heldCanvases = new List<Canvas>();
+        private static readonly List<UnityEngine.Object> heldPawns = new List<UnityEngine.Object>();
+        private static int heldFrame = -1, backOnThisPeriod, backOnFrames;
+        private static float nextBackOnReport;
+        private static string backOnExample;
+
+        private static void WatchHidden()
+        {
+            if (hiddenAvatars.Count > 0 && holdHidden == null)
+            {
+                holdHidden = HoldHidden;
+                Camera.onPreCull += holdHidden;
+            }
+            else if (hiddenAvatars.Count == 0 && holdHidden != null) StopHolding();
+            if (Time.unscaledTime < nextBackOnReport) return;
+            nextBackOnReport = Time.unscaledTime + 30f;
+            if (backOnThisPeriod > 0)
+                Plugin.Log.LogInfo($"PvP: [seat] the other ship's players were switched back on {backOnThisPeriod} time(s) in {backOnFrames} frame(s) in the last 30 s (such as {backOnExample}): hidden again before each was drawn");
+            backOnThisPeriod = backOnFrames = 0;
+        }
+
+        private static void StopHolding()
+        {
+            if (holdHidden != null) Camera.onPreCull -= holdHidden;
+            holdHidden = null;
+            heldRenderers.Clear();
+            heldCanvases.Clear();
+            heldPawns.Clear();
+        }
+
+        private static void HoldHidden(Camera camera)
+        {
+            if (heldFrame == Time.frameCount) return; // once a frame, before the first camera
+            heldFrame = Time.frameCount;
+            try
+            {
+                // The same bodies as last frame? (A player's body is made anew when they change seat.)
+                int i = 0;
+                bool same = true;
+                foreach (var player in hiddenAvatars)
+                {
+                    if (player == null) continue;
+                    foreach (var pawn in new UnityEngine.Object[] { player.VisualPawnObject, player.PawnObject })
+                    {
+                        if (i >= heldPawns.Count || !ReferenceEquals(heldPawns[i], pawn)) same = false;
+                        i++;
+                    }
+                }
+                if (!same || i != heldPawns.Count || Time.frameCount % 30 == 0)
+                {
+                    heldPawns.Clear();
+                    heldRenderers.Clear();
+                    heldCanvases.Clear();
+                    foreach (var player in hiddenAvatars)
+                    {
+                        if (player == null) continue;
+                        foreach (var pawn in new[] { player.VisualPawnObject, player.PawnObject })
+                        {
+                            heldPawns.Add(pawn);
+                            if (pawn == null) continue;
+                            heldRenderers.AddRange(pawn.GetComponentsInChildren<Renderer>(true));
+                            heldCanvases.AddRange(pawn.GetComponentsInChildren<Canvas>(true));
+                        }
+                    }
+                }
+                int back = 0;
+                foreach (var renderer in heldRenderers)
+                    if (renderer != null && renderer.enabled)
+                    {
+                        renderer.enabled = false;
+                        if (back++ == 0) backOnExample = renderer.name;
+                    }
+                foreach (var canvas in heldCanvases)
+                    if (canvas != null && canvas.enabled) canvas.enabled = false;
+                if (back > 0) { backOnThisPeriod += back; backOnFrames++; }
+            }
+            catch (Exception e)
+            {
+                if (toldShowing.Add(-1)) Plugin.Log.LogWarning("PvP: [seat] holding the other ship's players hidden: " + e.Message);
+            }
+        }
+
+        // Three seconds after another ship blows up: every body still being drawn on this bridge, and whose it is. If
+        // the destroyed ship's crew is seen after this change, this line names what is drawn (a player's body that
+        // isn't among the ones we hide, or something else entirely).
+        private static float bodiesReportAt = -1f;
+
+        private static void DrawnBodiesReport()
+        {
+            if (bodiesReportAt < 0f || Time.unscaledTime < bodiesReportAt) return;
+            bodiesReportAt = -1f;
+            try
+            {
+                var owners = new Dictionary<Transform, string>();
+                foreach (var player in Tracked.All<NovaPlayerInfo>())
+                {
+                    if (player == null) continue;
+                    string who = $"{(player.AOMGCCGDJJC ? "bot " : "")}{player.FAJABLKBGHN} (ship {(player.AOMGCCGDJJC ? "?" : PvpShips.Of(PvpShips.Player(player.NJNHJKEPFAK)))}{(hiddenAvatars.Contains(player) ? ", hidden" : "")})";
+                    foreach (var pawn in new[] { player.VisualPawnObject, player.PawnObject })
+                        if (pawn != null) owners[pawn.transform] = who;
+                }
+                var drawn = new Dictionary<string, int>();
+                foreach (var body in UnityEngine.Object.FindObjectsOfType<SkinnedMeshRenderer>())
+                {
+                    if (body == null || !body.enabled || !body.gameObject.activeInHierarchy) continue;
+                    string owner = null;
+                    for (var t = body.transform; t != null && owner == null; t = t.parent) owners.TryGetValue(t, out owner);
+                    string key = owner ?? "nobody's: " + body.transform.root.name;
+                    drawn[key] = drawn.TryGetValue(key, out int n) ? n + 1 : 1;
+                }
+                Plugin.Log.LogInfo("PvP: [seat] bodies drawn 3 s after a ship blew up (we crew ship " + PvpShips.Mine + "): "
+                                   + (drawn.Count == 0 ? "none" : string.Join("; ", drawn.Select(d => $"{d.Key}: {d.Value} part(s)").ToArray())));
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("PvP: [seat] bodies drawn after a ship blew up: " + e.Message);
+            }
+        }
+
         private static readonly Dictionary<int, string> seatOf = new Dictionary<int, string>();
         private static readonly HashSet<int> toldShowing = new HashSet<int>();
 
@@ -508,6 +637,7 @@ namespace StbcRevival
 
         private static void ShowAllAvatars()
         {
+            StopHolding(); // first: nothing switches them off again
             foreach (var player in hiddenAvatars)
                 if (player != null) SetAvatarVisible(player, true);
             hiddenAvatars.Clear();
