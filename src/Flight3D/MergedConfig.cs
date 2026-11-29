@@ -1,0 +1,146 @@
+// MergedConfig - [PhaserCone] + [Behavior] bound in stbc.revival.cfg.
+// The live values are the defaults (EnvelopeDeg 40, not 55). On the
+// first launch of the merged build, values found in the old
+// rocky.stbc.phasercone.cfg / rocky.stbc.enemyai.cfg files are copied
+// in, logged line by line, and the old files are renamed to
+// *.cfg.merged (never deleted silently). Bound once from Plugin.Awake;
+// the subsystems' Register methods pick the entries up from here.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using BepInEx;
+using BepInEx.Configuration;
+
+namespace StbcRevival
+{
+    internal static class MergedConfig
+    {
+        internal static ConfigEntry<bool> PhaserEnabled;
+        internal static ConfigEntry<bool> PhaserUseTriggerAsGate;
+        internal static ConfigEntry<float> PhaserSweepRateDegPerSec;
+        internal static ConfigEntry<float> PhaserEnvelopeDeg;
+        internal static ConfigEntry<float> PhaserReaimIntervalS;
+        internal static ConfigEntry<float> PhaserFresnelPower;
+        internal static ConfigEntry<float> PhaserFresnelCentreAlpha;
+        internal static ConfigEntry<float> PhaserFresnelRimAlpha;
+        internal static ConfigEntry<bool> EnemyBehaviorEnabled;
+
+        internal static void BindAndMigrate(ConfigFile config)
+        {
+            PhaserEnabled = config.Bind("PhaserCone", "Enabled", true,
+                "Master switch for the phaser cone. Off = stock phasers, no cone.");
+            PhaserUseTriggerAsGate = config.Bind("PhaserCone", "UseTriggerAsGate", false,
+                "If true, the physics trigger is the fire gate when it has a fresh report for the current target. If false (default), the math check is the gate and the trigger is the independent confirmation.");
+            PhaserSweepRateDegPerSec = config.Bind("PhaserCone", "SweepRateDegPerSec", 6.62f,
+                "How fast the cone slews toward the target, degrees per second. Eases in/out (v0.1.5). v0.1.9: 6.62 (15% faster than the 0.1.8 5.76, Cleo's call). v0.1.6: 5.76 (10% slower than the 0.1.5 6.4, Cleo's call). v0.1.5: 6.4 (20% slower than the 0.1.4 8). v0.1.4: 8 (40% of the old 20).");
+            PhaserEnvelopeDeg = config.Bind("PhaserCone", "EnvelopeDeg", 40f,
+                "The cone of influence: the cone's aim never leaves +/- this many degrees (yaw and pitch) from dead ahead. v0.1.12: 40 (80 total, narrower, Cleo's call; was 55). v0.1.8: 55 (110 total, narrower, Cleo's call; was 70).");
+            PhaserReaimIntervalS = config.Bind("PhaserCone", "ReaimIntervalS", 0.5f,
+                "How often the desired bearing is recomputed from the target's live position, seconds.");
+            PhaserFresnelPower = config.Bind("PhaserCone", "FresnelPower", 2f,
+                "Per-vertex fresnel power: higher = narrower bright rim. v0.1.2 default 2.0 (was 1.0, which saturated the mesh opaque).");
+            PhaserFresnelCentreAlpha = config.Bind("PhaserCone", "FresnelCentreAlpha", 0.08f,
+                "Per-vertex fresnel alpha where the surface faces the camera. v0.1.2 default 0.08 (was 0.40, which saturated the mesh opaque).");
+            PhaserFresnelRimAlpha = config.Bind("PhaserCone", "FresnelRimAlpha", 0.3f,
+                "Per-vertex fresnel alpha at grazing angles (the rim). v0.1.2 default 0.30 (was 1.00, which saturated the mesh opaque).");
+            EnemyBehaviorEnabled = config.Bind("Behavior", "Enabled", true,
+                "Master switch for EnemyAI behaviour (pattern switching, height, cap, juke, retreat, LOS/hide, rolls, agility). Off = stock AI, diag logging only.");
+
+            try { config.Save(); } catch { }
+
+            MigrateOldFile(config, "rocky.stbc.phasercone.cfg", "PhaserCone", MergedLog.Phaser);
+            MigrateOldFile(config, "rocky.stbc.enemyai.cfg", "Behavior", MergedLog.Enemy);
+            try { config.Save(); } catch { }
+        }
+
+        private static void MigrateOldFile(ConfigFile config, string oldFileName, string section, Action<string> log)
+        {
+            string oldPath = Path.Combine(Paths.ConfigPath, oldFileName);
+            if (!File.Exists(oldPath)) return;
+            Dictionary<string, string> values;
+            try { values = ReadSection(oldPath, section); }
+            catch (Exception e)
+            {
+                try { log("config migration: could not read " + oldFileName + ": " + e.Message); } catch { }
+                return;
+            }
+            if (section == "PhaserCone")
+            {
+                CopyBool(values, "Enabled", PhaserEnabled, section, oldFileName, log);
+                CopyBool(values, "UseTriggerAsGate", PhaserUseTriggerAsGate, section, oldFileName, log);
+                CopyFloat(values, "SweepRateDegPerSec", PhaserSweepRateDegPerSec, section, oldFileName, log);
+                CopyFloat(values, "EnvelopeDeg", PhaserEnvelopeDeg, section, oldFileName, log);
+                CopyFloat(values, "ReaimIntervalS", PhaserReaimIntervalS, section, oldFileName, log);
+                CopyFloat(values, "FresnelPower", PhaserFresnelPower, section, oldFileName, log);
+                CopyFloat(values, "FresnelCentreAlpha", PhaserFresnelCentreAlpha, section, oldFileName, log);
+                CopyFloat(values, "FresnelRimAlpha", PhaserFresnelRimAlpha, section, oldFileName, log);
+            }
+            else
+            {
+                CopyBool(values, "Enabled", EnemyBehaviorEnabled, section, oldFileName, log);
+            }
+            try
+            {
+                string mergedPath = oldPath + ".merged";
+                File.Move(oldPath, mergedPath);
+                log("config migration: renamed " + oldFileName + " to " + oldFileName + ".merged");
+            }
+            catch (Exception e)
+            {
+                log("config migration: could not rename " + oldFileName + " (values already copied): " + e.Message);
+            }
+        }
+
+        private static void CopyBool(Dictionary<string, string> values, string key, ConfigEntry<bool> entry, string section, string oldFileName, Action<string> log)
+        {
+            string raw;
+            if (!values.TryGetValue(key, out raw)) return;
+            bool v;
+            if (!bool.TryParse(raw.Trim(), out v))
+            {
+                try { log("config migration: " + section + "." + key + " = " + raw.Trim() + " in " + oldFileName + " is not a bool, kept " + entry.Value); } catch { }
+                return;
+            }
+            entry.Value = v;
+            try { log("config migration: " + section + "." + key + " = " + v + " (from " + oldFileName + ")"); } catch { }
+        }
+
+        private static void CopyFloat(Dictionary<string, string> values, string key, ConfigEntry<float> entry, string section, string oldFileName, Action<string> log)
+        {
+            string raw;
+            if (!values.TryGetValue(key, out raw)) return;
+            float v;
+            if (!float.TryParse(raw.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v))
+            {
+                try { log("config migration: " + section + "." + key + " = " + raw.Trim() + " in " + oldFileName + " is not a float, kept " + entry.Value); } catch { }
+                return;
+            }
+            entry.Value = v;
+            try { log("config migration: " + section + "." + key + " = " + v + " (from " + oldFileName + ")"); } catch { }
+        }
+
+        // Plain-text read of one [Section] of a BepInEx cfg file
+        // (key = value lines; # comment lines skipped).
+        private static Dictionary<string, string> ReadSection(string path, string section)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            string current = null;
+            foreach (string rawLine in File.ReadAllLines(path))
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0 || line.StartsWith("#")) continue;
+                if (line.StartsWith("[") && line.EndsWith("]"))
+                {
+                    current = line.Substring(1, line.Length - 2).Trim();
+                    continue;
+                }
+                if (!string.Equals(current, section, StringComparison.OrdinalIgnoreCase)) continue;
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                map[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+            }
+            return map;
+        }
+    }
+}

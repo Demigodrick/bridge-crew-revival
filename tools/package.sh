@@ -12,6 +12,12 @@ out="$root/dist/$name"
 rm -rf "$out" "$root/dist/$name.zip"
 mkdir -p "$out/plugins"
 cp "$root/src/bin/Release/net35/StbcRevival.dll" "$root/src/bin/Release/net35/StbcCore.dll" "$out/plugins/"
+# Cleo's 3D flight data (RollPatchData) and phaser cone models (PhaserData): the merged
+# DLL reads them from beside itself in BepInEx/plugins, so they ship inside plugins/.
+for d in RollPatchData PhaserData; do
+  if [ ! -d "$root/assets/$d" ]; then echo "assets/$d is missing; the merged DLL reads it from beside the DLL." >&2; exit 1; fi
+  cp -r "$root/assets/$d" "$out/plugins/"
+done
 # Revival voice's native libraries, committed in tools/<name>/out/ (tools/<name>/build.sh rebuilds one from
 # source, to upgrade it): RNNoise (noise suppression) and speexdsp (echo cancellation). Not under plugins/, which
 # BepInEx scans. Each must match the SHA-256 pinned here, the build that was tested, so a DLL replaced by

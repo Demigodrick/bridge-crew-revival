@@ -491,6 +491,7 @@ main() {
     step "2. Removing Bridge Crew Revival"
     rm -f "$game/BepInEx/plugins/StbcRevival.dll" "$game/BepInEx/plugins/StbcRevival.pdb" \
           "$game/BepInEx/plugins/StbcCore.dll" "$game/BepInEx/plugins/StbcCore.pdb"
+    rm -rf "$game/BepInEx/plugins/RollPatchData" "$game/BepInEx/plugins/PhaserData"
     rm -f "$game/BepInEx/native/rnnoise.dll" "$game/BepInEx/native/speexdsp.dll"
     rmdir "$game/BepInEx/native" 2>/dev/null || true
     rm -f "$game/BepInEx/bridges/bridge-designer"
@@ -583,6 +584,10 @@ main() {
 
   cp "$plugins/"Stbc*.dll "$game/BepInEx/plugins/"
   cp "$plugins/"Stbc*.pdb "$game/BepInEx/plugins/" 2>/dev/null || true
+  # Cleo's 3D flight data and phaser cone models: in plugins/ in the zip, beside the DLL.
+  for d in RollPatchData PhaserData; do
+    if [ -d "$plugins/$d" ]; then mkdir -p "$game/BepInEx/plugins/$d" && cp -r "$plugins/$d/." "$game/BepInEx/plugins/$d/"; fi
+  done
   # Voice chat's native DLLs, beside plugins/ in the zip (older releases don't have them).
   if [ -f "$plugins/../native/rnnoise.dll" ]; then
     mkdir -p "$game/BepInEx/native"
