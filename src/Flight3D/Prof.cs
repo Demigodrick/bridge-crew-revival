@@ -29,9 +29,20 @@ namespace Flight3D.RollPatch
         private static float s_windowStart = -1f;
         private static int s_frames;
 
+        // Only with 3D MOVEMENT on AND [Flight3D] PerfLog on (off by default):
+        // a player's game times nothing and logs no "perf:" lines.
+        private static bool On
+        {
+            get
+            {
+                if (!Flight3D.Enabled) return false;
+                try { return MergedConfig.Flight3DPerfLog != null && MergedConfig.Flight3DPerfLog.Value; } catch { return false; }
+            }
+        }
+
         internal static long Start()
         {
-            return Flight3D.Enabled ? Stopwatch.GetTimestamp() : 0L;
+            return On ? Stopwatch.GetTimestamp() : 0L;
         }
 
         internal static void Stop(string name, long started)
@@ -49,7 +60,7 @@ namespace Flight3D.RollPatch
         // Ticks gathered by the caller (a sum over a loop).
         internal static void Add(string name, long ticks)
         {
-            if (ticks <= 0L || !Flight3D.Enabled) return;
+            if (ticks <= 0L || !On) return;
             long had;
             s_ticks.TryGetValue(name, out had);
             s_ticks[name] = had + ticks;
@@ -61,7 +72,7 @@ namespace Flight3D.RollPatch
         // Once a frame, from RollPatch.Tick.
         internal static void FrameEnd()
         {
-            if (!Flight3D.Enabled)
+            if (!On)
             {
                 if (s_ticks.Count > 0) { s_ticks.Clear(); s_calls.Clear(); }
                 s_windowStart = -1f;
@@ -108,6 +119,9 @@ namespace Flight3D.RollPatch
     {
         internal static void Patch(HarmonyLib.Harmony harmony)
         {
+            // Only when [Flight3D] PerfLog is on at launch: it is a patch on
+            // every frame's UI update, of no use to a game that isn't timing.
+            try { if (MergedConfig.Flight3DPerfLog == null || !MergedConfig.Flight3DPerfLog.Value) return; } catch { return; }
             try
             {
                 var m = HarmonyLib.AccessTools.Method(typeof(UnityEngine.UI.CanvasUpdateRegistry), "PerformUpdate");

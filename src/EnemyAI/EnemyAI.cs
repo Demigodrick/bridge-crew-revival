@@ -136,8 +136,13 @@ namespace EnemyAI
                 typeof(Patch_BehaviorBackstop),
                 typeof(Patch_FireSuppress),
                 typeof(Patch_RollCompose),
-                typeof(Patch_SpeedCap_SavePristine),
-                typeof(Patch_SpeedCap_RestorePristine),
+                // Patch_SpeedCap_SavePristine / _RestorePristine are NOT applied
+                // (30 Nov 2026): they put the tree's speed back before the
+                // game's move ran, which cancelled Revival's own handling of
+                // enemy speed while 3D was on (slowing into turns, easing in
+                // to a destination, engine power). Revival's stays; the
+                // Patch_SpeedCap postfix still runs last and sets its share
+                // for the next tick.
                 typeof(Patch_SpeedCap),
                 typeof(Patch_Spawn),
                 typeof(Patch_Despawn),
@@ -207,16 +212,11 @@ namespace EnemyAI
                 if (i > 0) post += ", ";
                 post += PatchName(postfixes[i]);
             }
-            bool ok = prefixes.Length >= 3
-                && prefixes[0].PatchMethod != null
-                && prefixes[0].PatchMethod.DeclaringType == typeof(Patch_SpeedCap_SavePristine)
-                && prefixes[prefixes.Length - 1].PatchMethod != null
-                && prefixes[prefixes.Length - 1].PatchMethod.DeclaringType == typeof(Patch_SpeedCap_RestorePristine)
-                && postfixes.Length >= 3
+            bool ok = postfixes.Length >= 3
                 && postfixes[postfixes.Length - 1].PatchMethod != null
                 && postfixes[postfixes.Length - 1].PatchMethod.DeclaringType == typeof(Patch_SpeedCap);
             Write("MHHGGHHKMKN patch order: prefixes [" + pre + "] postfixes [" + post + "] - bracket "
-                + (ok ? "OK" : "MISMATCH (expected save first, restore last, ours last)"));
+                + (ok ? "OK" : "MISMATCH (expected ours last)"));
         }
 
         private static string PatchName(Patch patch)

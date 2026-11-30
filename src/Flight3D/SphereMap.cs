@@ -3015,11 +3015,25 @@ namespace Flight3D.RollPatch
             _flatKeeperMissing = stillMissing;
         }
 
+        private static readonly Dictionary<string, FieldInfo> _keeperFields = new Dictionary<string, FieldInfo>();
+
         private static Transform KeeperTransform(NavMap helm, string fieldName)
         {
             try
             {
-                FieldInfo f = HarmonyLib.AccessTools.Field(typeof(NavMap), fieldName);
+                // Looked up once per name, misses included: most of these
+                // guessed names do not exist on NavMap, and asking again on
+                // every sweep had Harmony log a warning each time (some
+                // 4,000 lines a session).
+                FieldInfo f;
+                if (!_keeperFields.TryGetValue(fieldName, out f))
+                {
+                    // Base types too (MapBase): GetField alone does not
+                    // return a base type's private fields.
+                    for (Type at = typeof(NavMap); at != null && f == null; at = at.BaseType)
+                        f = at.GetField(fieldName, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly);
+                    _keeperFields[fieldName] = f;
+                }
                 if (f == null) return null;
                 object v = f.GetValue(helm);
                 if (v == null) return null;

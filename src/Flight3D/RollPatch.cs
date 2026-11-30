@@ -480,6 +480,28 @@ namespace Flight3D.RollPatch
             MergedLog.Roll(line);
         }
 
+        private static Harmony _harmony;
+        private static MethodInfo _setMeshTarget;
+        private static bool _setMeshHooked;
+
+        private static void SetMeshHook()
+        {
+            bool want = Flight3D.Enabled;
+            if (want == _setMeshHooked || _harmony == null || _setMeshTarget == null) return;
+            _setMeshHooked = want;
+            try
+            {
+                var prefix = typeof(OriginalTrackPadDisplay).GetMethod(nameof(OriginalTrackPadDisplay.CanvasRenderer_SetMesh_Prefix), BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
+                if (want) _harmony.Patch(_setMeshTarget, prefix: new HarmonyMethod(prefix));
+                else _harmony.Unpatch(_setMeshTarget, prefix);
+                WriteLog("orig trackpad: CanvasRenderer.SetMesh prefix " + (want ? "applied (3D MOVEMENT on)." : "removed (3D MOVEMENT off)."));
+            }
+            catch (Exception e)
+            {
+                WriteLog("WARNING: CanvasRenderer.SetMesh prefix could not be " + (want ? "applied" : "removed") + " (" + e.Message + ").");
+            }
+        }
+
         internal static void Register(Harmony harmony)
         {
             // v0.2.0: extend the game's binding store first, so the menu
@@ -500,8 +522,14 @@ namespace Flight3D.RollPatch
             }
             else
             {
-                harmony.Patch(canvasSetMesh,
-                    prefix: new HarmonyMethod(typeof(OriginalTrackPadDisplay), nameof(OriginalTrackPadDisplay.CanvasRenderer_SetMesh_Prefix)));
+                // Not applied here any more (30 Nov 2026): every UI mesh in
+                // the game goes through CanvasRenderer.SetMesh, and this
+                // prefix exists for one heading number in 3D mode. It is put
+                // on when 3D MOVEMENT comes on and taken off when it goes
+                // off (SetMeshHook, from Tick), so a game that never uses 3D
+                // never has it. Counted as hooked: the target was found.
+                _harmony = harmony;
+                _setMeshTarget = canvasSetMesh;
                 patched++;
             }
 
@@ -1030,6 +1058,7 @@ namespace Flight3D.RollPatch
             // drive roll (below). v0.2.46: the buttons are deleted
             // entirely (Cleo: deprecated in both toggle states).
             MergedLog.FlushIfDue();
+            SetMeshHook();
             long prof = Prof.Start();
             HelmJoystick.Tick();
             Prof.Stop("helm joystick", prof);
@@ -1426,6 +1455,13 @@ namespace Flight3D.RollPatch
         private static FieldInfo _unitToMeterScale;
         private static bool _elevSectorResolved;
         private static bool _elevSectorWarned;
+
+        // Sim units in a metre (SimulationSpace.UnitToMeterScale), once TryReadElevSector has resolved it; else 1.
+        internal static float SimUnitsPerMetre()
+        {
+            try { if (_unitToMeterScale != null) return (float)(double)_unitToMeterScale.GetValue(null); } catch { }
+            return 1f;
+        }
 
         internal static bool TryReadElevSector(out float halfRange, out float heightM)
         {
@@ -2943,6 +2979,14 @@ namespace Flight3D.RollPatch
         private static float _logAt;
         private static bool _wasActive;
         private static bool _whoLogged;
+        // Manoeuvres.
+        private const float BankMaxDeg = 35f;
+        private const float WeaveShare = 0.6f;            // of the sector's half height
+        private const float WeavePeriodS = 40f;
+        private const float WeavePitchPerHalfDeg = 60f;   // pitch asked per half-height of error
+        private const float WeaveMaxPitchDeg = 20f;
+        private static bool _weaving;
+        private static float _weaveStart;
 
         private static bool BotAtHelm()
         {
@@ -2971,9 +3015,10 @@ namespace Flight3D.RollPatch
         }
 
         // The crew's destination, as a direction from the ship (sim units), when it has a move order to one.
-        private static bool Destination(out Vector3d to)
+        private static bool Destination(out Vector3d to, out bool isShip)
         {
             to = Vector3d.zero;
+            isShip = false;
             try
             {
                 var orders = AI.CommandManager.JOMJCMPJGEK != null ? AI.CommandManager.JOMJCMPJGEK.AACGBEMCAGH : null;
@@ -2989,6 +3034,13 @@ namespace Flight3D.RollPatch
                 var here = craft.ALPAOOKFIEE;
                 if (there == null || here == null || there.System != here.System) return false;
                 to = there.Position - here.Position;
+                try
+                {
+                    AI.OJADMPIBCFG dest;
+                    if (orders.TryGetValue(AI.IAHDEGHOPAK.Destination, out dest) && dest != null && dest.targetable != null)
+                        isShip = dest.targetable.AHMPFHDGMKJ as AI.AgentShip != null;
+                }
+                catch { isShip = false; }
                 return true;
             }
             catch { return false; }
@@ -3011,16 +3063,33 @@ namespace Flight3D.RollPatch
 
                 float wantDeg = 0f;
                 Vector3d to;
-                bool haveDest = Destination(out to);
+                bool destIsShip;
+                bool haveDest = Destination(out to, out destIsShip);
                 if (haveDest)
                 {
                     double flat = System.Math.Sqrt(to.x * to.x + to.z * to.z);
                     if (flat > MinRangeUnits || System.Math.Abs(to.y) > MinRangeUnits)
                         wantDeg = Mathf.Clamp((float)(System.Math.Atan2(to.y, flat) * 57.29578), -MaxPitchDeg, MaxPitchDeg);
                 }
-                // Not out of the top or bottom of the sector.
                 float half, height;
-                if (RollPatch.TryReadElevSector(out half, out height) && half > 0f && !float.IsNaN(height))
+                bool haveHeight = RollPatch.TryReadElevSector(out half, out height) && half > 0f && !float.IsNaN(height);
+                // Manoeuvres (30 Nov 2026): heading for a SHIP, the helm
+                // does not sit level at its target's height (most fights
+                // are on one plane, so it flew flat): it weaves, climbing
+                // and diving through WeaveShare of the sector's height
+                // around the target's, one full swing every WeavePeriodS.
+                string doing = haveDest ? "to destination" : "levelling";
+                if (haveDest && destIsShip && haveHeight)
+                {
+                    if (!_weaving) { _weaving = true; _weaveStart = Time.time; }
+                    float swing = Mathf.Sin((Time.time - _weaveStart) * 2f * Mathf.PI / WeavePeriodS);
+                    float wantHeight = Mathf.Clamp(height + (float)to.y / Mathf.Max(1f, RollPatch.SimUnitsPerMetre()), -half, half) * (1f - WeaveShare) + swing * half * WeaveShare;
+                    wantDeg = Mathf.Clamp((wantHeight - height) / half * WeavePitchPerHalfDeg, -WeaveMaxPitchDeg, WeaveMaxPitchDeg);
+                    doing = "weaving (height " + height.ToString("F0") + " -> " + wantHeight.ToString("F0") + " of +/-" + half.ToString("F0") + ")";
+                }
+                else _weaving = false;
+                // Not out of the top or bottom of the sector.
+                if (haveHeight)
                 {
                     if (height > half * 0.9f && wantDeg > 0f) wantDeg = 0f;
                     if (height < -half * 0.9f && wantDeg < 0f) wantDeg = 0f;
@@ -3042,14 +3111,18 @@ namespace Flight3D.RollPatch
                 float rollDeg = Mathf.Asin(Mathf.Clamp(right.y, -1f, 1f)) * Mathf.Rad2Deg; // + = right wing up
                 // Upside down: any roll input turns it back; take the short way.
                 if (rb.transform.up.y < 0f) rollDeg = rollDeg >= 0f ? 180f - rollDeg : -180f - rollDeg;
-                roll = Mathf.Clamp(-rollDeg / PitchFullInputAtDeg - rollRate * RateDamping, -1f, 1f);
+                // Banks into its turns: the wing on the inside of the turn
+                // goes down, by up to BankMaxDeg at full steering (yaw + =
+                // turning right = right wing down = a negative roll angle).
+                float wantRollDeg = -Mathf.Clamp(RollPatch.CapturedYaw, -1f, 1f) * BankMaxDeg;
+                roll = Mathf.Clamp((wantRollDeg - rollDeg) / PitchFullInputAtDeg - rollRate * RateDamping, -1f, 1f);
                 if (Mathf.Abs(pitch) < 0.02f) pitch = 0f;
                 if (Mathf.Abs(roll) < 0.02f) roll = 0f;
 
                 if (Time.unscaledTime >= _logAt)
                 {
                     _logAt = Time.unscaledTime + 5f;
-                    RollPatch.LogLine("ai helm 3d: " + (haveDest ? "destination" : "no destination (levelling)") + ", pitch now " + nowPitchDeg.ToString("F0") + " want " + wantDeg.ToString("F0")
+                    RollPatch.LogLine("ai helm 3d: " + doing + ", steering " + RollPatch.CapturedYaw.ToString("F2") + " bank want " + wantRollDeg.ToString("F0") + ", pitch now " + nowPitchDeg.ToString("F0") + " want " + wantDeg.ToString("F0")
                         + " input " + pitch.ToString("F2") + "; roll now " + rollDeg.ToString("F0") + " input " + roll.ToString("F2") + ".");
                 }
                 return true;

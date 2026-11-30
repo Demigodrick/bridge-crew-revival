@@ -119,6 +119,14 @@ namespace Flight3D.RollPatch
         private static DateTime _lastReset = DateTime.MinValue;
         private static bool _resetPending;
 
+        // The briefing room's Start and BatchUpdate postfixes run LAST, after
+        // Revival's own (RevivalBriefing at the default 400, ShipChoice at
+        // Low, 200), as the merge notes meant: they were at Priority.High,
+        // which Harmony runs FIRST, so the toggle was placed before Revival
+        // had moved the game-type rows and added the ship box ("band is 0.0
+        // tall ... may overlap" in the log on every entry).
+        internal const int RunLast = Priority.VeryLow;
+
         internal static int Patch(Harmony harmony)
         {
             int hooked = 0;
@@ -129,7 +137,7 @@ namespace Flight3D.RollPatch
             }
             else
             {
-                harmony.Patch(start, postfix: new HarmonyMethod(typeof(BriefingToggle), nameof(Start_Postfix)) { priority = Priority.High });
+                harmony.Patch(start, postfix: new HarmonyMethod(typeof(BriefingToggle), nameof(Start_Postfix)) { priority = BriefingToggle.RunLast });
                 hooked++;
             }
             var refresh = AccessTools.Method(typeof(ConsoleBriefingRoom), "BatchUpdate");
@@ -139,7 +147,7 @@ namespace Flight3D.RollPatch
             }
             else
             {
-                harmony.Patch(refresh, postfix: new HarmonyMethod(typeof(BriefingToggle), nameof(Refresh_Postfix)) { priority = Priority.High });
+                harmony.Patch(refresh, postfix: new HarmonyMethod(typeof(BriefingToggle), nameof(Refresh_Postfix)) { priority = BriefingToggle.RunLast });
                 hooked++;
             }
             return hooked;
@@ -459,7 +467,10 @@ namespace Flight3D.RollPatch
                 }
                 else
                 {
-                    var custom = CustomShip.FlownNow;
+                    // InUse, not FlownNow: a campaign mission is flown on the
+                    // game's own ship whatever the ship box says, and a class
+                    // whose model is not on this PC is not flown either.
+                    var custom = CustomShip.InUse;
                     if (custom != null) found = custom.Name;
                 }
             }

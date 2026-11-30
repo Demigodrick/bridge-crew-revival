@@ -62,6 +62,62 @@ namespace Flight3D.RollPatch
         private static bool _copyShown = false;
         private static float _discoverTimer;
 
+        // The model file is 9 MB of text and took about half a second to
+        // read, on the main thread, the moment the toggle was switched on.
+        // It is now read on a background thread; the main thread only
+        // builds the small mesh (694 vertices) once the arrays are ready.
+        private static volatile bool _loading;
+        private static volatile bool _pendingReady;
+        private static Vector3[] _pendingPos, _pendingNrm;
+        private static Vector2[] _pendingUv;
+        private static int[] _pendingTri26, _pendingTri27;
+        private static string _pendingName;
+
+        private static void StartLoad()
+        {
+            if (_loading || _pendingReady) return;
+            _loading = true;
+            var thread = new System.Threading.Thread(() =>
+            {
+                try { LoadEditedObj(); }
+                catch (Exception e) { _objFailed = true; RollPatch.LogLine("chevrons copy: load failed (" + e.GetType().Name + ": " + e.Message + ")."); }
+                finally { _loading = false; }
+            });
+            thread.IsBackground = true;
+            thread.Priority = System.Threading.ThreadPriority.BelowNormal;
+            thread.Start();
+        }
+
+        private static void FinishLoad()
+        {
+            if (!_pendingReady) return;
+            _pendingReady = false;
+            try
+            {
+                Mesh m = new Mesh();
+                m.name = "Flight3D_ChevronsCopy";
+                m.hideFlags = HideFlags.DontSave;
+                m.vertices = _pendingPos;
+                m.normals = _pendingNrm;
+                m.uv = _pendingUv;
+                m.subMeshCount = 2;
+                m.SetTriangles(_pendingTri26, 0);
+                m.SetTriangles(_pendingTri27, 1);
+                m.RecalculateBounds();
+                _copyMesh = m;
+                _objLoaded = true;
+                RollPatch.LogLine("chevrons copy: copy mesh built from " + _pendingName + " — " + m.vertexCount + " verts, 2 submeshes "
+                    + "(submesh 0 = " + (_pendingTri26.Length / 3) + " chevron tris, submesh 1 = " + (_pendingTri27.Length / 3) + " strip+ring tris); "
+                    + "bounds " + m.bounds + ".");
+            }
+            catch (Exception e)
+            {
+                _objFailed = true;
+                RollPatch.LogLine("chevrons copy: mesh build failed (" + e.GetType().Name + ": " + e.Message + "); copy disabled, original mesh stays.");
+            }
+            _pendingPos = null; _pendingNrm = null; _pendingUv = null; _pendingTri26 = null; _pendingTri27 = null;
+        }
+
         internal static void Tick()
         {
             // Toggle OFF and no copy on show: nothing to do. The 9 MB OBJ
@@ -74,10 +130,11 @@ namespace Flight3D.RollPatch
             if (!_objLoaded && !_objFailed)
             {
                 _objRetryTimer -= Time.deltaTime;
-                if (_objRetryTimer <= 0f)
+                FinishLoad();
+                if (!_objLoaded && !_loading && !_pendingReady && _objRetryTimer <= 0f)
                 {
                     _objRetryTimer = ObjRetryEverySec;
-                    LoadEditedObj();
+                    StartLoad();
                 }
             }
             _discoverTimer -= Time.deltaTime;
@@ -246,21 +303,15 @@ namespace Flight3D.RollPatch
                     _objFailed = true;
                     return false;
                 }
-                Mesh m = new Mesh();
-                m.name = "Flight3D_ChevronsCopy";
-                m.hideFlags = HideFlags.DontSave;
-                m.vertices = cPos.ToArray();
-                m.normals = cNrm.ToArray();
-                m.uv = cUv.ToArray();
-                m.subMeshCount = 2;
-                m.SetTriangles(tri26.ToArray(), 0);
-                m.SetTriangles(tri27.ToArray(), 1);
-                m.RecalculateBounds();
-                _copyMesh = m;
-                _objLoaded = true;
-                RollPatch.LogLine("chevrons copy: copy mesh built from " + fileName + " — " + m.vertexCount + " verts, 2 submeshes "
-                    + "(submesh 0 = " + (tri26.Count / 3) + " chevron tris, submesh 1 = " + (tri27.Count / 3) + " strip+ring tris); "
-                    + "bounds " + m.bounds + ".");
+                // This runs on the loader thread (see Tick): the arrays are
+                // handed to the main thread, which alone may make a Mesh.
+                _pendingPos = cPos.ToArray();
+                _pendingNrm = cNrm.ToArray();
+                _pendingUv = cUv.ToArray();
+                _pendingTri26 = tri26.ToArray();
+                _pendingTri27 = tri27.ToArray();
+                _pendingName = fileName;
+                _pendingReady = true;
                 return true;
             }
             catch (Exception e)

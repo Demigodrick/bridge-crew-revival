@@ -25,6 +25,7 @@ namespace StbcRevival
         internal static ConfigEntry<float> PhaserFresnelCentreAlpha;
         internal static ConfigEntry<float> PhaserFresnelRimAlpha;
         internal static ConfigEntry<bool> EnemyBehaviorEnabled;
+        internal static ConfigEntry<bool> Flight3DPerfLog;
 
         internal static void BindAndMigrate(ConfigFile config)
         {
@@ -46,6 +47,9 @@ namespace StbcRevival
                 "Per-vertex fresnel alpha at grazing angles (the rim). v0.1.2 default 0.30 (was 1.00, which saturated the mesh opaque).");
             EnemyBehaviorEnabled = config.Bind("Behavior", "Enabled", true,
                 "Master switch for EnemyAI behaviour (pattern switching, height, cap, juke, retreat, LOS/hide, rolls, agility). Off = stock AI, diag logging only.");
+
+            Flight3DPerfLog = config.Bind("Flight3D", "PerfLog", false,
+                "A development setting. While 3D MOVEMENT is on, time the 3D code's steps and write a \"perf:\" line to BepInEx/roll-patch.log every 10 seconds (milliseconds per frame for each step).");
 
             try { config.Save(); } catch { }
 

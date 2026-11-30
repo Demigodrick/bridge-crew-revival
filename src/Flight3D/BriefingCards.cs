@@ -154,7 +154,7 @@ namespace Flight3D.RollPatch
             }
             else
             {
-                harmony.Patch(start, postfix: new HarmonyMethod(typeof(BriefingCards), nameof(Start_Postfix)) { priority = Priority.High });
+                harmony.Patch(start, postfix: new HarmonyMethod(typeof(BriefingCards), nameof(Start_Postfix)) { priority = BriefingToggle.RunLast });
                 hooked++;
             }
             var refresh = AccessTools.Method(typeof(ConsoleBriefingRoom), "BatchUpdate");
@@ -164,7 +164,7 @@ namespace Flight3D.RollPatch
             }
             else
             {
-                harmony.Patch(refresh, postfix: new HarmonyMethod(typeof(BriefingCards), nameof(Refresh_Postfix)) { priority = Priority.High });
+                harmony.Patch(refresh, postfix: new HarmonyMethod(typeof(BriefingCards), nameof(Refresh_Postfix)) { priority = BriefingToggle.RunLast });
                 hooked++;
             }
             // v0.2.213: record the local player's own role pick. The

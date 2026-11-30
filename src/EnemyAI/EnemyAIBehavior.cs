@@ -2027,6 +2027,12 @@ namespace EnemyAI
         // ODPJCPMEHGP rebuilds the trees (§12.2).
         static void Prefix(AgentShip __instance)
         {
+            // A ship is spawning: a mission is running and Photon is up, so
+            // the room gate may be read. It used to be armed only by the
+            // diag's POSTFIX on this same method, after this prefix: the
+            // first AI ship of a session was set up with the gate still
+            // closed and never got the 3D behaviour.
+            EnemyAIRoomGate.Arm();
             try { EnemyAIBehavior.SetupSpawn(__instance); }
             catch (Exception e) { EnemyAIPlugin.Write("BEHAVIOR error: " + e.Message); }
         }
@@ -2116,19 +2122,18 @@ namespace EnemyAI
         // Target-selection node: retreat-roll evaluation (§4.2) then
         // the candidate walk - role, stickiness, cap (§3.3, §9).
         // __args[0] is the blackboard, taken by position.
-        static void Postfix(object[] __args, KHPMPDKIJPG __instance)
+        static void Postfix(MNIJEDINGOI __0, KHPMPDKIJPG __instance)
         {
             long __prof = global::Flight3D.RollPatch.Prof.Start();
-            try { Run(__args, __instance); }
+            try { Run(__0, __instance); }
             finally { global::Flight3D.RollPatch.Prof.Stop("enemy AI: target", __prof); }
         }
 
-        private static void Run(object[] __args, KHPMPDKIJPG __instance)
+        private static void Run(MNIJEDINGOI __0, KHPMPDKIJPG __instance)
         {
             try
             {
-                if (__args == null || __args.Length < 1) return;
-                var bb = __args[0] as MNIJEDINGOI;
+                var bb = __0; // the blackboard, by position: no argument array built per call
                 if (bb == null) return;
                 var ship = bb.Owner as AgentShip;
                 if (ship == null) return;
@@ -2168,19 +2173,18 @@ namespace EnemyAI
         // (applying the already-computed smoothed marker) runs every
         // nav tick. The BT node itself evaluates on the tree tick
         // (~0.3-0.5 s), so the effective decision cadence is ~2-4 Hz.
-        static void Postfix(object[] __args, GINLNFBFJEB __instance, LECHLIEBBEM __result)
+        static void Postfix(MNIJEDINGOI __0, GINLNFBFJEB __instance, LECHLIEBBEM __result)
         {
             long __prof = global::Flight3D.RollPatch.Prof.Start();
-            try { Run(__args, __instance, __result); }
+            try { Run(__0, __instance, __result); }
             finally { global::Flight3D.RollPatch.Prof.Stop("enemy AI: nav", __prof); }
         }
 
-        private static void Run(object[] __args, GINLNFBFJEB __instance, LECHLIEBBEM __result)
+        private static void Run(MNIJEDINGOI __0, GINLNFBFJEB __instance, LECHLIEBBEM __result)
         {
             try
             {
-                if (__args == null || __args.Length < 1) return;
-                var bb = __args[0] as MNIJEDINGOI;
+                var bb = __0; // the blackboard, by position: no argument array built per call
                 if (bb == null) return;
                 var ship = bb.Owner as AgentShip;
                 if (ship == null) return;

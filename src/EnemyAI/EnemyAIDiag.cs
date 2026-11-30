@@ -782,12 +782,11 @@ namespace EnemyAI
         // rule already is). __args[0] is the blackboard - taken by
         // position, not by parameter name, so an obfuscated rename
         // cannot break the injection.
-        static void Postfix(object[] __args, KHPMPDKIJPG __instance)
+        static void Postfix(MNIJEDINGOI __0, KHPMPDKIJPG __instance)
         {
             try
             {
-                if (__args == null || __args.Length < 1) return;
-                var bb = __args[0] as MNIJEDINGOI;
+                var bb = __0; // the blackboard, by position: no argument array built per call
                 if (bb == null) return;
                 var ship = bb.Owner as AgentShip;
                 if (ship == null) return;
@@ -844,12 +843,11 @@ namespace EnemyAI
         // carries the last height. ONE exception: the first time a
         // nonzero height is ever seen for a ship, log it - that is a
         // finding, because every main-tree call passes 0.0.
-        static void Postfix(object[] __args, GINLNFBFJEB __instance)
+        static void Postfix(MNIJEDINGOI __0, GINLNFBFJEB __instance)
         {
             try
             {
-                if (__args == null || __args.Length < 1) return;
-                var bb = __args[0] as MNIJEDINGOI;
+                var bb = __0; // the blackboard, by position: no argument array built per call
                 if (bb == null) return;
                 var ship = bb.Owner as AgentShip;
                 if (ship == null) return;

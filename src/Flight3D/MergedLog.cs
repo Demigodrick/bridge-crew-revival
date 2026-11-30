@@ -80,8 +80,11 @@ namespace StbcRevival
                 }
             }
             catch { }
-            try { if (RollLog != null) RollLog.WriteLine(stamped); } catch { }
+            try { if (RollLog != null) lock (Sync) RollLog.WriteLine(stamped); } catch { }
         }
+
+        // The chevron model's loader thread logs too.
+        private static readonly object Sync = new object();
 
         private static float flushAt;
 
@@ -96,7 +99,7 @@ namespace StbcRevival
 
         internal static void Flush()
         {
-            try { if (RollLog != null) RollLog.Flush(); } catch { }
+            try { if (RollLog != null) lock (Sync) RollLog.Flush(); } catch { }
             try { if (PhaserLog != null) PhaserLog.Flush(); } catch { }
             try { if (EnemyLog != null) EnemyLog.Flush(); } catch { }
         }
