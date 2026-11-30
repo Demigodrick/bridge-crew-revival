@@ -422,6 +422,11 @@ namespace StbcRevival
             Safely("enemy AI tuning", () => StbcRevival.EnemyAiTuning.Patch(harmony));
             Safely("enemy AI extras", () => StbcRevival.EnemyAiExtras.Patch(harmony));
             Safely("crew AI", () => StbcRevival.CrewAi.Patch(harmony));
+            Safely("merged logs", MergedLog.Open); // Flight3D
+            Safely("merged config", () => MergedConfig.BindAndMigrate(Config)); // Flight3D
+            Safely("flight3d", () => Flight3D.RollPatch.RollPatch.Register(harmony)); // Flight3D
+            Safely("phaser cone", () => PhaserDLL.PhaserPlugin.Register(harmony)); // PhaserCone:
+            Safely("enemy ai", () => EnemyAI.EnemyAIPlugin.Register(harmony)); // EnemyAI:
             SteamMode.Install(harmony);
             ShuttleControls.Install();
 
@@ -442,6 +447,7 @@ namespace StbcRevival
             Walking.StutterTrace.FrameStart(); // the frame that just ended, while standing (Bridge Walk)
             Safely("tracked objects check", Tracked.Update);
             Safely("enemy AI squads", StbcRevival.EnemyAiSquads.Update);
+            Safely("flight3d", Flight3D.RollPatch.RollPatch.Tick); // Flight3D
             Safely("openssl sha fix", OpenSslShaFix.Apply);
             if (!deferredApplied)
             {
@@ -526,6 +532,7 @@ namespace StbcRevival
         {
             Safely("local save on quit", StbcRevival.LocalSave.OnQuit);
             Safely("crash report on quit", CrashReport.OnQuit);
+            Safely("merged logs", MergedLog.Flush);
         }
 
         private void OnGUI()

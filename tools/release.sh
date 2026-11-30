@@ -43,7 +43,9 @@ assets=("$out/BridgeCrewRevival.zip" "$out/BridgeCrewRevival.zip.sha256" "$out/S
 # Our ship models (BepInEx/ships), the second sector's galaxy file (BepInEx/galaxies) and the science console's positions
 # (BepInEx/bridges/science), listed by their path in the zip's folder ("ships/Nova/Nova.obj"): the updater fetches the
 # missing ones at launch and the changed ones on an update.
-for d in ships galaxies bridges/science; do
+# 3D movement's art (plugins/RollPatchData, plugins/PhaserData) goes the same way: without these lines a player who
+# updates in game gets the DLL and none of the files it reads.
+for d in ships galaxies bridges/science plugins/RollPatchData plugins/PhaserData; do
   dir="$root/dist/BridgeCrewRevival-$version/$d"
   [ -d "$dir" ] || continue
   while IFS= read -r -d '' f; do

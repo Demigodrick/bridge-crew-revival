@@ -434,6 +434,11 @@ function Install-BridgeCrewRevival([string]$GameDir, [bool]$Uninstall, [string]$
 
     if ($Uninstall) {
         Step "2. Removing Bridge Crew Revival"
+        foreach ($d in "RollPatchData", "PhaserData") { Remove-Item -Recurse -Force -LiteralPath (Join-Path $plugins $d) -ErrorAction SilentlyContinue }
+        foreach ($log in "roll-patch.log", "roll-patch.prev.log", "phaser-cone.log", "enemy-ai.log") {
+            Remove-Item -LiteralPath (Join-Path (Join-Path $GameDir "BepInEx") $log) -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $plugins $log) -ErrorAction SilentlyContinue
+        }
         foreach ($name in "StbcRevival.dll", "StbcRevival.pdb", "StbcCore.dll", "StbcCore.pdb") {
             Remove-Item -LiteralPath (Join-Path $plugins $name) -ErrorAction SilentlyContinue
         }
@@ -531,6 +536,15 @@ function Install-BridgeCrewRevival([string]$GameDir, [bool]$Uninstall, [string]$
         # ---- Install ------------------------------------------------------------------------------
 
         Copy-Item -Path (Join-Path $source "Stbc*") -Destination $plugins -Force
+        # Cleo's 3D flight data and phaser cone models: beside the DLL in plugins.
+        foreach ($d in "RollPatchData", "PhaserData") {
+            $dataSource = Join-Path $source $d
+            if (Test-Path $dataSource) {
+                $dataTarget = Join-Path $plugins $d
+                New-Item -ItemType Directory -Force -Path $dataTarget | Out-Null
+                Copy-Item -Path (Join-Path $dataSource "*") -Destination $dataTarget -Recurse -Force
+            }
+        }
         # Voice chat's native DLLs, beside plugins\ in the zip (older releases don't have them).
         $nativeSource = Join-Path (Split-Path -Parent $source) "native"
         if (Test-Path (Join-Path $nativeSource "rnnoise.dll")) {
