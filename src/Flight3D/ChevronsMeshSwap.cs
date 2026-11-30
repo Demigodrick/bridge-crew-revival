@@ -64,6 +64,13 @@ namespace Flight3D.RollPatch
 
         internal static void Tick()
         {
+            // Toggle OFF and no copy on show: nothing to do. The 9 MB OBJ
+            // used to be parsed on the first frame of every launch, and
+            // GameObject.Find ran every second in every scene, whether or
+            // not the crew ever flew in 3D; both now wait for the first
+            // mission with the toggle ON. (A copy on show still goes
+            // through ApplyHideCopy below, to be hidden again.)
+            if (!Flight3D.Enabled && (!_copyShown || _filter == null || _copy == null)) return;
             if (!_objLoaded && !_objFailed)
             {
                 _objRetryTimer -= Time.deltaTime;

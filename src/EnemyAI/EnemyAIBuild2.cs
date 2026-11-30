@@ -1736,6 +1736,13 @@ namespace EnemyAI
         // lets the shot fire.
         static bool Prefix(AgentShip __instance, object[] __args)
         {
+            long __prof = global::Flight3D.RollPatch.Prof.Start();
+            try { return Run(__instance, __args); }
+            finally { global::Flight3D.RollPatch.Prof.Stop("enemy AI: fire/LOS", __prof); }
+        }
+
+        private static bool Run(AgentShip __instance, object[] __args)
+        {
             try
             {
                 if (__instance == null) return true;
@@ -1787,6 +1794,13 @@ namespace EnemyAI
         // toggle is off, no ship rolls.
         static void Postfix(AgentShip __instance)
         {
+            long __prof = global::Flight3D.RollPatch.Prof.Start();
+            try { Run(__instance); }
+            finally { global::Flight3D.RollPatch.Prof.Stop("enemy AI: roll/attitude", __prof); }
+        }
+
+        private static void Run(AgentShip __instance)
+        {
             try
             {
                 if (__instance == null) return;
@@ -1819,8 +1833,9 @@ namespace EnemyAI
     //   restore (300): runs after Revival's prefix (400) and before
     //     the original, puts the pristine share back so the original
     //     sees our value unscaled.
-    //   postfix (First, 800, on Patch_SpeedCap): runs last, after
-    //     Revival (400) and ScienceEffects (600), writes our share.
+    //   postfix (Last, 0, on Patch_SpeedCap): runs last, after
+    //     ScienceEffects (High) and Revival (400), writes our share.
+    //     (Postfixes run from the highest priority down, as prefixes do.)
     // Toggle OFF: all three return on !GateOpen(), pure Revival.
     // AgentShip only: EnemyAI 0.2.6 has no BorgCube MHHGGHHKMKN
     // patch, and Borg cubes are excluded from the tradeoff anyway.
@@ -1915,8 +1930,22 @@ namespace EnemyAI
         // NOTE (29 Nov 2026): see SavePristine — class-level
         // [HarmonyPriority] is dropped by Harmony 2.9.0, so the
         // attribute sits on the method.
-        [HarmonyPriority(Priority.First)]
+        // Priority.LAST, not First: Harmony runs postfixes, like
+        // prefixes, from the highest priority down (checked with
+        // postfixes at 400 / 600 / 800: they ran 800, 600, 400). At
+        // First this ran BEFORE ScienceEffects (High) and Revival's
+        // Move_Postfix (400), and Revival's then wrote the tree's
+        // DesiredSpeed back over the share written here whenever its
+        // prefix had scaled it. At Last this one writes last.
+        [HarmonyPriority(Priority.Last)]
         static void Postfix(AgentShip __instance)
+        {
+            long __prof = global::Flight3D.RollPatch.Prof.Start();
+            try { Run(__instance); }
+            finally { global::Flight3D.RollPatch.Prof.Stop("enemy AI: speed", __prof); }
+        }
+
+        private static void Run(AgentShip __instance)
         {
             try
             {

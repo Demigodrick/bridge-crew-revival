@@ -71,6 +71,7 @@ namespace StbcRevival
             Add("stbc.revival.cfg", Path.Combine(Paths.ConfigPath, "stbc.revival.cfg"));
             Add("BepInEx.cfg", Path.Combine(Paths.ConfigPath, "BepInEx.cfg"));
             Add("stbc.revival.import.txt", Path.Combine(Paths.ConfigPath, "stbc.revival.import.txt"));
+            foreach (var log in MergedLog.Names) Add(log, MergedLog.PathOf(log)); // 3D movement, phaser cone, enemy AI
             return Zip.Write(files);
         }
 

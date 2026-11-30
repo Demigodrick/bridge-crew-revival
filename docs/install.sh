@@ -492,6 +492,9 @@ main() {
     rm -f "$game/BepInEx/plugins/StbcRevival.dll" "$game/BepInEx/plugins/StbcRevival.pdb" \
           "$game/BepInEx/plugins/StbcCore.dll" "$game/BepInEx/plugins/StbcCore.pdb"
     rm -rf "$game/BepInEx/plugins/RollPatchData" "$game/BepInEx/plugins/PhaserData"
+    for log in roll-patch.log roll-patch.prev.log phaser-cone.log enemy-ai.log; do
+      rm -f "$game/BepInEx/$log" "$game/BepInEx/plugins/$log"
+    done
     rm -f "$game/BepInEx/native/rnnoise.dll" "$game/BepInEx/native/speexdsp.dll"
     rmdir "$game/BepInEx/native" 2>/dev/null || true
     rm -f "$game/BepInEx/bridges/bridge-designer"

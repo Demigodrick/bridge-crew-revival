@@ -365,6 +365,7 @@
 // writers. Logs once per mission that the sync is active, and on every
 // change.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using HarmonyLib;
@@ -392,6 +393,8 @@ namespace Flight3D.RollPatch
         private const float InMissionSyncEverySec = 1f;
         // How often to check whether the keybind menu exists yet.
         private const float MenuPollEverySec = 1f;
+        // ...and how often once every live menu has its rows.
+        private const float MenuSettledPollEverySec = 15f;
 
         // --- shared state, read by the Harmony patches ---------------------
         internal static float LocalRoll;            // -1..1, this machine's roll input
@@ -484,6 +487,7 @@ namespace Flight3D.RollPatch
             RollBindings.ExtendStore();
 
             int patched = 0;
+            CanvasProbe.Patch(harmony); // timing only; not counted below
 
             // v0.2.65: CanvasRenderer.SetMesh is the final submission choke
             // point for a ConsoleHelm heading-value rebuild. Its prefix has
@@ -930,20 +934,33 @@ namespace Flight3D.RollPatch
             catch { return null; }
         }
 
+        // The property's getter, looked up once per (type, name), misses
+        // included. The game's PROPERTY names are obfuscated in metadata but
+        // its accessor METHODS kept their names (get_IsWarping), so
+        // AccessTools.Property(t, "IsWarping") never resolves: the old code
+        // retried it on every call, fell through to Traverse, which failed
+        // the same way, and Harmony logged a warning for each - some 70
+        // lines a second into the BepInEx log during a mission, and "is the
+        // ship warping" always read false.
+        private static readonly Dictionary<string, MethodInfo> _facadeGetters = new Dictionary<string, MethodInfo>();
+
         private static object ReadFacadeProp(object obj, string name, ref Type typeCache, ref PropertyInfo propCache)
         {
             try
             {
                 Type t = obj.GetType();
-                if (propCache == null || typeCache != t)
+                string key = t.FullName + "|" + name;
+                MethodInfo getter;
+                if (!_facadeGetters.TryGetValue(key, out getter))
                 {
-                    typeCache = t;
-                    propCache = AccessTools.Property(t, name);
+                    const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+                    for (Type at = t; at != null && getter == null; at = at.BaseType)
+                        getter = at.GetMethod("get_" + name, flags | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
+                    _facadeGetters[key] = getter;
+                    if (getter == null) LogLine("WARNING: " + t.FullName + ".get_" + name + " not found; it reads as unset.");
                 }
-                if (propCache != null) return propCache.GetValue(obj, null);
+                return getter != null ? getter.Invoke(obj, null) : null;
             }
-            catch { }
-            try { return Traverse.Create(obj).Property(name).GetValue(); }
             catch { return null; }
         }
 
@@ -1012,9 +1029,17 @@ namespace Flight3D.RollPatch
             // and wins over the keys when deflected; centred, the keys
             // drive roll (below). v0.2.46: the buttons are deleted
             // entirely (Cleo: deprecated in both toggle states).
+            MergedLog.FlushIfDue();
+            long prof = Prof.Start();
             HelmJoystick.Tick();
+            Prof.Stop("helm joystick", prof);
+            prof = Prof.Start();
             ChevronsMeshSwap.Tick();
+            Prof.Stop("chevrons", prof);
+            prof = Prof.Start();
             SphereMap.Tick();
+            Prof.Stop("SPHERE MAP TICK (all)", prof);
+            Prof.FrameEnd();
             _leftHeld = RollBindings.RollLeftHeld();
             _rightHeld = RollBindings.RollRightHeld();
             _upHeld = RollBindings.MoveUpHeld();
@@ -1101,11 +1126,22 @@ namespace Flight3D.RollPatch
             // AllMenusHaveRows() (the full-memory scan) ran EVERY
             // frame. Reset the timer on both branches: the scan now
             // runs at most once per MenuPollEverySec in either state.
+            // Once every live menu has its rows the scan backs off to
+            // MenuSettledPollEverySec: a new KeybindUI gets its rows from
+            // the Awake prefix, so this poll is only the backstop, and at
+            // 1 Hz it was two whole-memory scans a second for the whole
+            // session, in the menus and in every mission.
             if (_menuPollTimer <= 0f)
             {
-                _menuPollTimer = MenuPollEverySec;
-                if (!RollBindings.AllMenusHaveRows())
+                if (RollBindings.AllMenusHaveRows())
+                {
+                    _menuPollTimer = MenuSettledPollEverySec;
+                }
+                else
+                {
+                    _menuPollTimer = MenuPollEverySec;
                     RollBindings.PollForMenu();
+                }
             }
 
             // The keybind screen is a pause-menu surface, not a HandAnimator
@@ -1520,6 +1556,21 @@ namespace Flight3D.RollPatch
         // In solo the local player starts at the captain's chair, so the
         // roll keys there log "roll input ignored" and do nothing, by design.
         // Fail-closed: any error counts as "not helm".
+        // This game's own ship's helm console. In a PvP match every game
+        // also holds the other ship's helm console (PvpConsoles' copy, fed
+        // by that ship's helm player): its steering and its roll / pitch /
+        // elevation floats are the other ship's and must never reach this
+        // ship's inputs. Bridge's helm is always your own set's.
+        internal static bool IsOwnHelm(ConsoleHelm console)
+        {
+            try
+            {
+                var own = Bridge.AGAFPEFMEGB;
+                return own == null || ReferenceEquals(own, console);
+            }
+            catch { return true; }
+        }
+
         internal static bool IsHelmLocal()
         {
             try
@@ -1825,6 +1876,13 @@ namespace Flight3D.RollPatch
     {
         internal static bool BatchFixedUpdate_Prefix(SimpleEngineClient __instance)
         {
+            long __prof = Prof.Start();
+            try { return EnginePrefixRun(__instance); }
+            finally { Prof.Stop("patch: engine prefix", __prof); }
+        }
+
+        private static bool EnginePrefixRun(SimpleEngineClient __instance)
+        {
             RollPatch.CapturedValid = false;
             RollPatch.CapturedYaw = 0f;
             if (__instance == null || !RollPatch.IsPlayerEngine(__instance)) return true;
@@ -1897,6 +1955,13 @@ namespace Flight3D.RollPatch
         }
 
         internal static void BatchFixedUpdate_Postfix(SimpleEngineClient __instance)
+        {
+            long __prof = Prof.Start();
+            try { EnginePostfixRun(__instance); }
+            finally { Prof.Stop("patch: engine postfix", __prof); }
+        }
+
+        private static void EnginePostfixRun(SimpleEngineClient __instance)
         {
             if (__instance == null || !RollPatch.IsPlayerEngine(__instance)) return;
             if (!RollPatch.CapturedValid) return;
@@ -2013,6 +2078,10 @@ namespace Flight3D.RollPatch
             // orientation-only: velocity stays horizontal (the original
             // zeroes forward.y) until v0.2.36.
             float pitch = RollPatch.EffectivePitch();
+            // The ship's own AI at the helm flies in 3D too (AiHelm3D).
+            float aiPitch, aiRoll;
+            bool aiHelm = AiHelm3D.Steer(rb, out aiPitch, out aiRoll);
+            if (aiHelm) pitch = aiPitch;
             if (pitch != 0f)
             {
                 Vector3 right = rb.transform.right;
@@ -2021,6 +2090,7 @@ namespace Flight3D.RollPatch
             }
 
             float roll = RollPatch.EffectiveRoll();
+            if (aiHelm) roll = aiRoll;
             if (roll == 0f) return;
             // Same torque shape as yaw: acceleration in deg/s^2, converted to
             // rad/s^2, about the ship's forward axis. v0.1.2: the acceleration
@@ -2083,6 +2153,13 @@ namespace Flight3D.RollPatch
         private static System.Collections.Generic.List<ViewscreenMarkerEntry> _viewscreenMarkers = new System.Collections.Generic.List<ViewscreenMarkerEntry>();
 
         internal static void BatchLateUpdate_Postfix(UI.ViewscreenTargetingDisplay __instance)
+        {
+            long __prof = Prof.Start();
+            try { ViewscreenPostfixRun(__instance); }
+            finally { Prof.Stop("patch: viewscreen brackets", __prof); }
+        }
+
+        private static void ViewscreenPostfixRun(UI.ViewscreenTargetingDisplay __instance)
         {
             if (__instance == null) return;
             if (!Flight3D.Enabled) { HideEscapeVectorCircle(); return; }
@@ -2841,11 +2918,159 @@ namespace Flight3D.RollPatch
     // Toggle OFF: the prefix returns immediately and the game is
     // vanilla — Y drives elevation again, no pitch is captured.
     // The prefix is silent by design (it fires every frame).
+    // ---- The ship's own AI at the helm, in 3D (30 Nov 2026) ----------------
+    // The game's AI helm (USSAegisCrew's helm tree) steers left / right
+    // toward its destination and, separately, pushes the pad up / down to
+    // reach an ordered height. With 3D MOVEMENT on, the pad's up / down is
+    // discarded for everyone (SteeringPatches) and pitch is only read from
+    // a human at the helm, so an AI helm flew flat: it could never climb
+    // or dive to a target above or below it.
+    // Here, while a crew bot holds the helm: the nose is pitched toward
+    // the crew's destination marker (the same marker its left / right
+    // steering uses), by at most MaxPitchDeg; with no destination order it
+    // eases back to level; the roll is always eased back to level; and near
+    // the top or bottom of the sector it will not pitch further out. Runs
+    // where the ship is simulated (the engine postfix's own gates), which
+    // is the host, where the crew AI runs. The yaw is the game's own.
+    internal static class AiHelm3D
+    {
+        private const float MaxPitchDeg = 35f;
+        private const float PitchFullInputAtDeg = 20f; // full pitch input at this much error
+        private const float RateDamping = 0.1f;        // input taken off per deg/s of rotation
+        private const double MinRangeUnits = 1.0;
+        private static float _checkAt;
+        private static bool _botAtHelm;
+        private static float _logAt;
+        private static bool _wasActive;
+        private static bool _whoLogged;
+
+        private static bool BotAtHelm()
+        {
+            if (Time.unscaledTime < _checkAt) return _botAtHelm;
+            _checkAt = Time.unscaledTime + 0.5f;
+            bool bot = false;
+            try
+            {
+                // A station the AI crews has no player of its own (its
+                // console's Player is null; the first build asked for a
+                // player marked AI and so never switched on), so: a helm
+                // console, an AI crew, and no human at the helm.
+                var helm = Bridge.AGAFPEFMEGB;
+                var player = helm != null ? helm.FKKJLMLCKJI : null;
+                bot = helm != null && Bridge.JGANGMLKAFG != null && (player == null || player.AOMGCCGDJJC);
+                if (!_whoLogged || bot != _botAtHelm)
+                {
+                    _whoLogged = true;
+                    RollPatch.LogLine("ai helm 3d: helm check - console " + (helm != null) + ", AI crew " + (Bridge.JGANGMLKAFG != null) + ", player at helm "
+                        + (player == null ? "none" : (player.AOMGCCGDJJC ? "a bot" : "a human")) + " -> " + (bot ? "the AI flies in 3D" : "left alone") + ".");
+                }
+            }
+            catch { bot = false; }
+            _botAtHelm = bot;
+            return bot;
+        }
+
+        // The crew's destination, as a direction from the ship (sim units), when it has a move order to one.
+        private static bool Destination(out Vector3d to)
+        {
+            to = Vector3d.zero;
+            try
+            {
+                var orders = AI.CommandManager.JOMJCMPJGEK != null ? AI.CommandManager.JOMJCMPJGEK.AACGBEMCAGH : null;
+                if (orders == null) return false;
+                AI.OJADMPIBCFG mode;
+                if (!orders.TryGetValue(AI.IAHDEGHOPAK.MoveMode, out mode) || mode == null || mode.moveMode != AI.LMHJLBGOFGM.NavMarker) return false;
+                var crew = Bridge.JGANGMLKAFG;
+                var bb = crew != null ? crew.NMJIEDJOOCJ : null;
+                var marker = bb != null ? bb.NavMarker : null;
+                var craft = RollPatch.PlayerCraft;
+                if (marker == null || craft == null) return false;
+                var there = marker.ALPAOOKFIEE;
+                var here = craft.ALPAOOKFIEE;
+                if (there == null || here == null || there.System != here.System) return false;
+                to = there.Position - here.Position;
+                return true;
+            }
+            catch { return false; }
+        }
+
+        internal static bool Steer(Rigidbody rb, out float pitch, out float roll)
+        {
+            pitch = 0f; roll = 0f;
+            try
+            {
+                if (rb == null || !BotAtHelm())
+                {
+                    if (_wasActive) { _wasActive = false; RollPatch.LogLine("ai helm 3d: off (a player has the helm, or nobody does)."); }
+                    return false;
+                }
+                if (!_wasActive) { _wasActive = true; RollPatch.LogLine("ai helm 3d: on - a crew bot has the helm; it pitches toward its destination and keeps the ship level in roll."); }
+
+                Vector3 fwd = rb.transform.forward, right = rb.transform.right;
+                float nowPitchDeg = Mathf.Asin(Mathf.Clamp(fwd.y, -1f, 1f)) * Mathf.Rad2Deg;
+
+                float wantDeg = 0f;
+                Vector3d to;
+                bool haveDest = Destination(out to);
+                if (haveDest)
+                {
+                    double flat = System.Math.Sqrt(to.x * to.x + to.z * to.z);
+                    if (flat > MinRangeUnits || System.Math.Abs(to.y) > MinRangeUnits)
+                        wantDeg = Mathf.Clamp((float)(System.Math.Atan2(to.y, flat) * 57.29578), -MaxPitchDeg, MaxPitchDeg);
+                }
+                // Not out of the top or bottom of the sector.
+                float half, height;
+                if (RollPatch.TryReadElevSector(out half, out height) && half > 0f && !float.IsNaN(height))
+                {
+                    if (height > half * 0.9f && wantDeg > 0f) wantDeg = 0f;
+                    if (height < -half * 0.9f && wantDeg < 0f) wantDeg = 0f;
+                    if (height > half && wantDeg >= 0f) wantDeg = -10f;
+                    if (height < -half && wantDeg <= 0f) wantDeg = 10f;
+                }
+
+                Vector3 w = rb.angularVelocity * Mathf.Rad2Deg;         // deg/s, world
+                float noseUpRate = -Vector3.Dot(w, right);              // + = nose rising
+                float rollRate = Vector3.Dot(w, fwd);                   // + = right wing rising
+                // Pitch input turns the nose toward the SHIP's up, which is
+                // the world's down while it is rolled over: seen live (30
+                // Nov), handed the helm upside down, full "nose up" drove
+                // the nose from -8 to -40 degrees until the roll came back.
+                // So the correction is scaled by how upright the ship is
+                // (negative when inverted, nothing at 90 degrees of roll).
+                float upright = rb.transform.up.y;
+                pitch = Mathf.Clamp((wantDeg - nowPitchDeg) / PitchFullInputAtDeg * upright - noseUpRate * RateDamping, -1f, 1f);
+                float rollDeg = Mathf.Asin(Mathf.Clamp(right.y, -1f, 1f)) * Mathf.Rad2Deg; // + = right wing up
+                // Upside down: any roll input turns it back; take the short way.
+                if (rb.transform.up.y < 0f) rollDeg = rollDeg >= 0f ? 180f - rollDeg : -180f - rollDeg;
+                roll = Mathf.Clamp(-rollDeg / PitchFullInputAtDeg - rollRate * RateDamping, -1f, 1f);
+                if (Mathf.Abs(pitch) < 0.02f) pitch = 0f;
+                if (Mathf.Abs(roll) < 0.02f) roll = 0f;
+
+                if (Time.unscaledTime >= _logAt)
+                {
+                    _logAt = Time.unscaledTime + 5f;
+                    RollPatch.LogLine("ai helm 3d: " + (haveDest ? "destination" : "no destination (levelling)") + ", pitch now " + nowPitchDeg.ToString("F0") + " want " + wantDeg.ToString("F0")
+                        + " input " + pitch.ToString("F2") + "; roll now " + rollDeg.ToString("F0") + " input " + roll.ToString("F2") + ".");
+                }
+                return true;
+            }
+            catch (Exception e)
+            {
+                if (Time.unscaledTime >= _logAt) { _logAt = Time.unscaledTime + 5f; RollPatch.LogLine("ai helm 3d: failed (" + e.GetType().Name + ": " + e.Message + "); the helm flies flat."); }
+                pitch = 0f; roll = 0f;
+                return false;
+            }
+        }
+    }
+
     internal static class SteeringPatches
     {
         internal static bool OnSteeringValueChanged_Prefix(ConsoleHelm __instance, ref Vector2 __0)
         {
             if (!Flight3D.Enabled) return true;
+            // PvP: the other ship's helm console (its copy on this game)
+            // keeps the game's own steering; only this ship's is ours.
+            if (!RollPatch.IsOwnHelm(__instance)) return true;
             if (RollPatch.IsHelmLocal())
             {
                 RollPatch.LocalPitch = Mathf.Clamp((__0.y - 0.5f) * 2f, -1f, 1f);
@@ -2882,19 +3107,30 @@ namespace Flight3D.RollPatch
         internal static void SerializeState_Postfix(ConsoleHelm __instance, PLPKPDFOLDL __0, ref bool __result)
         {
             if (!__result || __0 == null) return;
+            // Toggle OFF: the helm state is the game's own, byte for byte.
+            // A reader without the three floats does NOT skip them by
+            // length (ConsoleBase.ConsoleDeserialize returns false when
+            // DeserializeState succeeds short of the length), so they are
+            // only ever sent in a 3D MOVEMENT crew. The reader below takes
+            // either form by the length it is given.
+            if (!Flight3D.Enabled) return;
             try
             {
-                float roll = RollPatch.LocalRollForNetwork();
+                // PvP: the other ship's helm console (serialized here when
+                // it is unmanned and this game is the host) carries zeros,
+                // never this ship's helm input.
+                bool own = RollPatch.IsOwnHelm(__instance);
+                float roll = own ? RollPatch.LocalRollForNetwork() : 0f;
                 __0.WriteFloat(roll);
                 // v0.2.35: pitch float follows the roll float. Same
                 // length-prefix rule: inside the payload length, skipped
                 // by length on old readers.
-                float pitch = RollPatch.LocalPitchForNetwork();
+                float pitch = own ? RollPatch.LocalPitchForNetwork() : 0f;
                 __0.WriteFloat(pitch);
                 // v0.2.38: elevation float follows the pitch float. Same
                 // length-prefix rule: inside the payload length, skipped
                 // by length on old readers.
-                float elev = RollPatch.LocalElevationForNetwork();
+                float elev = own ? RollPatch.LocalElevationForNetwork() : 0f;
                 __0.WriteFloat(elev);
             }
             catch (Exception e)
@@ -2932,12 +3168,16 @@ namespace Flight3D.RollPatch
             // the length guard below; a non-helm sender's float is always 0.
             try
             {
+                // PvP: the floats are always read (the position must end at
+                // the payload's length), but only this ship's helm console's
+                // are applied; the other ship's are that ship's.
+                bool own = RollPatch.IsOwnHelm(__instance);
                 uint end = __state.Start - 5 + __state.Length;
                 uint pos = __0.LLPAKGEPJJP;
                 if (end <= pos) return;               // nothing left in this payload
                 if (end - pos < 4) return;            // old format: no roll float
                 float roll = 0f;
-                if (__0.ReadFloat(ref roll)) RollPatch.SetNetworkRoll(roll);
+                if (__0.ReadFloat(ref roll) && own) RollPatch.SetNetworkRoll(roll);
                 // v0.2.35: pitch float follows the roll float. Same length
                 // guard: a v0.2.34 sender (roll only) leaves < 4 bytes,
                 // so pitch is just not read and the last value times out.
@@ -2945,7 +3185,7 @@ namespace Flight3D.RollPatch
                 if (end <= pos) return;
                 if (end - pos < 4) return;            // old format: no pitch float
                 float pitch = 0f;
-                if (__0.ReadFloat(ref pitch)) RollPatch.SetNetworkPitch(pitch);
+                if (__0.ReadFloat(ref pitch) && own) RollPatch.SetNetworkPitch(pitch);
                 // v0.2.38: elevation float follows the pitch float. Same
                 // length guard: a v0.2.37 sender (roll+pitch only) leaves
                 // < 4 bytes, so elevation is just not read and the last
@@ -2954,7 +3194,7 @@ namespace Flight3D.RollPatch
                 if (end <= pos) return;
                 if (end - pos < 4) return;            // old format: no elevation float
                 float elev = 0f;
-                if (__0.ReadFloat(ref elev)) RollPatch.SetNetworkElevation(elev);
+                if (__0.ReadFloat(ref elev) && own) RollPatch.SetNetworkElevation(elev);
             }
             catch (Exception e)
             {

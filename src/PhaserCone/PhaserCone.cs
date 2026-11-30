@@ -1331,7 +1331,7 @@ namespace PhaserDLL
                     if (!s_gateOffLogged)
                     {
                         s_gateOffLogged = true;
-                        PhaserPlugin.Write("GATE stock: F3D/host gate off (F3D=" + PhaserRoomGate.ReadF3DText() + "); phasers stock until the toggle is on + host");
+                        PhaserPlugin.Write("GATE stock: F3D/host gate off (F3D=" + PhaserRoomGate.ReadF3DText() + "); phasers stock until the toggle is on");
                     }
                     return true;
                 }
@@ -1471,6 +1471,8 @@ namespace PhaserDLL
         // (the 203 flight log had 98 beam-ends lines but no
         // attribution). No new Harmony patch; the stock fire cycle is
         // untouched. Bolts live 5 s, so a 0.5 s poll cannot miss one.
+        private static readonly List<Component> s_boltScan = new List<Component>();
+
         private static void PollBolts()
         {
             try
@@ -1489,8 +1491,15 @@ namespace PhaserDLL
                     }
                 }
                 if (s_boltType == null) return;
+                // The kept list of every bolt, filtered for the live ones
+                // (SceneScan), not a whole-scene search twice a second.
                 UnityEngine.Object[] live = null;
-                try { live = UnityEngine.Object.FindObjectsOfType(s_boltType); } catch { live = null; }
+                try
+                {
+                    global::Flight3D.RollPatch.SceneScan.Active(s_boltType, 5f, s_boltScan);
+                    live = s_boltScan.ToArray();
+                }
+                catch { live = null; }
                 if (live == null) return;
                 s_boltStillLive.Clear();
                 foreach (UnityEngine.Object o in live)
@@ -1629,6 +1638,15 @@ namespace PhaserDLL
                 // Find the local player's BeamWeaponClient (cached, slow retry).
                 if (s_client == null)
                 {
+                    // Toggle OFF: no cone to build, so no whole-scene scan
+                    // for the ship's phasers every second (menus, lobby
+                    // and every toggle-OFF mission). Flight3D.Enabled is a
+                    // plain flag: it touches no Photon type.
+                    if (!global::Flight3D.RollPatch.Flight3D.Enabled)
+                    {
+                        if (s_built) ResetCone("3D MOVEMENT off");
+                        return;
+                    }
                     if (Time.time - s_clientFindLast < 1f) return;
                     s_clientFindLast = Time.time;
                     s_client = FindLocalClient();
@@ -2198,7 +2216,9 @@ namespace PhaserDLL
     {
         void Update()
         {
+            long __prof = global::Flight3D.RollPatch.Prof.Start();
             PhaserCone.Tick();
+            global::Flight3D.RollPatch.Prof.Stop("phaser cone tick", __prof);
         }
 
         void OnDestroy()

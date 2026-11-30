@@ -606,6 +606,13 @@ namespace EnemyAI
         // against the nav marker's height and the vertical gap.
         static void Postfix(AgentShip __instance)
         {
+            long __prof = global::Flight3D.RollPatch.Prof.Start();
+            try { Run(__instance); }
+            finally { global::Flight3D.RollPatch.Prof.Stop("enemy AI: diag sample", __prof); }
+        }
+
+        private static void Run(AgentShip __instance)
+        {
             try
             {
                 var ship = __instance;

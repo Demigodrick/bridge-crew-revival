@@ -118,13 +118,21 @@ namespace PhaserDLL
             return v.Value ? "true" : "false";
         }
 
-        // Cone gate. True only when the 3D MOVEMENT toggle is on AND
-        // this client is the host.
+        // Cone gate. True when the 3D MOVEMENT toggle is on, on EVERY
+        // crew member's game, not the host's alone: the cone is drawn
+        // on each game's own helm and tactical maps, and the fire gate
+        // (BeamWeaponClient.IsTargetInCone) is asked by the tactical
+        // officer's own game when they press FIRE. With the host
+        // requirement a tactical officer who was not the host saw no
+        // cone and fired stock phasers. Each game aims its own cone
+        // from the same target and ship, and (PvP) only for its own
+        // ship (PhaserCone.IsPlayerShip: the bridge's ship).
+        // Flight3D.Enabled is the crew-wide flag (synced from the room
+        // property F3D in the briefing room and once a second in a
+        // mission) and touches no Photon type.
         internal static bool BehaviorAllowed()
         {
-            if (!IsHostOrSolo()) return false;
-            bool? v = ReadF3D();
-            return v != null && v.Value;
+            return global::Flight3D.RollPatch.Flight3D.Enabled;
         }
     }
 }

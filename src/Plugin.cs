@@ -532,6 +532,7 @@ namespace StbcRevival
         {
             Safely("local save on quit", StbcRevival.LocalSave.OnQuit);
             Safely("crash report on quit", CrashReport.OnQuit);
+            Safely("merged logs", MergedLog.Flush);
         }
 
         private void OnGUI()

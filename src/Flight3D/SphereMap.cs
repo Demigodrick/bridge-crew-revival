@@ -716,7 +716,7 @@ namespace Flight3D.RollPatch
         private const float AnomalyFresnelCentreAlpha = 0.03f;
         private const float AnomalyFresnelRimAlpha = 1.0f;
         private const float AnomalyFresnelPower = 2.0f;
-        private const float AnomalyFresnelUpdateIntervalS = 0.1f;
+        private const float AnomalyFresnelUpdateIntervalS = 0.25f;
         private const float AnomalyFresnelCapM = SphereRadius * 2f;
         private static readonly Color AnomalyFresnelColor = new Color(0.60f, 0.20f, 1.0f, 1.0f);
         private static readonly string[] AnomalyFresnelShaderCandidates = new string[]
@@ -1385,7 +1385,11 @@ namespace Flight3D.RollPatch
         private const float MarkerDropLineWidth = 0.0025f;
         private const float MarkerLerpLambda = 12.0f;
         private const float MarkerSnapDistanceM = 0.001f;
-        private const int MarkerPoolCap = 32;
+        // 96, was 32 (30 Nov 2026): a Fleet Battle holds 57 ships, and at
+        // 32 whichever contacts came into range first (the allies around
+        // you) took every marker, so most enemies never got one and never
+        // reached the target grid, whatever its order.
+        private const int MarkerPoolCap = 96;
         private static readonly Color MarkerFallbackColor = new Color(0.55f, 0.85f, 1.0f, 1.0f);
         private static readonly Color MarkerDropLineColor = new Color(0.502f, 0.757f, 0.851f, 1.0f);
         // v0.2.159: objective stalk/dot colour — Cleo's orange
@@ -1458,6 +1462,10 @@ namespace Flight3D.RollPatch
         private static bool _markerRotFailedLogged;
         private class MarkerState
         {
+            public float modelRetryAt;
+            public bool anomalyFresnelDone;
+            public Vector3 anomalyFresnelCamDone;
+            public float anomalyFresnelOpacityDone;
             public GameObject go;
             public GameObject visualGo;
             public Material mat;
@@ -1699,8 +1707,54 @@ namespace Flight3D.RollPatch
         // Called every frame from RollPatch.Update (after the joystick
         // and chevrons ticks). Discovery is 1 Hz; the visibility sync
         // is a cheap bool check every frame.
+        private static float _tickFailedUntil;
+
+        // Marker pacing (30 Nov 2026). Updating every ship's marker on BOTH
+        // maps every frame was the 3D code's largest cost (5.7 ms a frame
+        // for 32 ships; a Fleet Battle has 57). The map of the station you
+        // sit at is updated every frame; the other one every third frame,
+        // with the time since its last update, so its markers end up in
+        // the same place and only move a little less smoothly. Sitting at
+        // neither (captain, engineer): each map every other frame, on
+        // alternate frames.
+        private const int OtherMapEveryNFrames = 3;
+        private static bool _markerRunHelm = true, _markerRunTac = true;
+        private static float _markerDt, _markerDtHelm, _markerDtTac;
+        private static float _seatCheckAt;
+        private static int _seat; // 0 neither, 1 helm, 2 tactical
+
+        private static void MarkerPacing()
+        {
+            float dt = Time.deltaTime;
+            _markerDtHelm += dt;
+            _markerDtTac += dt;
+            if (Time.unscaledTime >= _seatCheckAt)
+            {
+                _seatCheckAt = Time.unscaledTime + 0.5f;
+                int seat = 0;
+                try
+                {
+                    NovaPlayerInfo who;
+                    var helm = Bridge.AGAFPEFMEGB;
+                    var tac = Bridge.KHFJCHHMFHN;
+                    if (helm != null && helm.IsValidForHotKeyInput(out who)) seat = 1;
+                    else if (tac != null && tac.IsValidForHotKeyInput(out who)) seat = 2;
+                }
+                catch { seat = 0; }
+                _seat = seat;
+            }
+            int f = Time.frameCount;
+            if (_seat == 1) { _markerRunHelm = true; _markerRunTac = f % OtherMapEveryNFrames == 0; }
+            else if (_seat == 2) { _markerRunTac = true; _markerRunHelm = f % OtherMapEveryNFrames == 0; }
+            else { _markerRunHelm = f % 2 == 0; _markerRunTac = !_markerRunHelm; }
+        }
+
         public static void Tick()
         {
+            // After a failure the whole tick waits a second (unscaled: the
+            // pause menu stops Time.time), as its log line says: a failure
+            // that repeats would otherwise be logged every frame.
+            if (Time.unscaledTime < _tickFailedUntil) return;
             try
             {
                 // v0.2.86 — Phase 2 Step 1 mode gating (Cleo's ruling
@@ -1755,15 +1809,15 @@ namespace Flight3D.RollPatch
                 // calls below stay ungated, by design. State
                 // re-applies from live reads on the first visible
                 // frame; markers rebuild from BodyInfos.
-                if (_root != null && _root.activeSelf) UpdateLinesRotation(false);
+                { long __p = Prof.Start(); if (_root != null && _root.activeSelf) UpdateLinesRotation(false); Prof.Stop("UpdateLinesRotation", __p); }
                 // v0.2.83: lines fresnel — per-vertex alpha on the
                 // sphere grid lines, every frame (cheap: one
                 // transform read + ~2k dot products; it must follow
                 // both the yaw/pitch grid rotation and the VR head
                 // moving). Disc/rings are NOT touched (Cleo's scope
                 // correction: "circle/plane stays as is").
-                if (_root != null && _root.activeSelf) UpdateLinesFresnel(false);
-                if (_tacRoot != null && _tacRoot.activeSelf) UpdateLinesFresnel(true);
+                { long __p = Prof.Start(); if (_root != null && _root.activeSelf) UpdateLinesFresnel(false); Prof.Stop("UpdateLinesFresnel", __p); }
+                { long __p = Prof.Start(); if (_tacRoot != null && _tacRoot.activeSelf) UpdateLinesFresnel(true); Prof.Stop("UpdateLinesFresnel tac", __p); }
                 // v0.2.88: Phase 2 Step 4 markers — per-frame sync
                 // (positions, lerp, drop lines, dots). Runs every
                 // frame like the lines rotation; the pool is keyed
@@ -1773,28 +1827,29 @@ namespace Flight3D.RollPatch
                 // for both marker loops (see RefreshBodyScan).
                 // Built only while a sphere is up; the loops
                 // return early when the scan is unavailable.
-                if ((_root != null && _root.activeSelf) || (_tacRoot != null && _tacRoot.activeSelf)) RefreshBodyScan();
-                if (_root != null && _root.activeSelf) UpdateMarkers();
+                { long __p = Prof.Start(); if ((_root != null && _root.activeSelf) || (_tacRoot != null && _tacRoot.activeSelf)) RefreshBodyScan(); Prof.Stop("RefreshBodyScan", __p); }
+                MarkerPacing();
+                { long __p = Prof.Start(); if (_root != null && _root.activeSelf && _markerRunHelm) { _markerDt = _markerDtHelm; _markerDtHelm = 0f; UpdateMarkers(); } Prof.Stop("UpdateMarkers", __p); }
                 // v0.2.168 (tactical): the tactical markers move
                 // every frame too, from the tactical NavMap's
                 // BodyInfos (same feed, same curve, rotated).
-                if (_tacRoot != null && _tacRoot.activeSelf) UpdateMarkersFor(true);
+                { long __p = Prof.Start(); if (_tacRoot != null && _tacRoot.activeSelf && _markerRunTac) { _markerDt = _markerDtTac; _markerDtTac = 0f; UpdateMarkersFor(true); } Prof.Stop("UpdateMarkersFor tac", __p); }
                 // v0.2.197: escape-vector circle on the sphere (helm + tac), per frame like the markers.
-                if (_root != null && _root.activeSelf) UpdateEscapeVectorMarker(false);
-                if (_tacRoot != null && _tacRoot.activeSelf) UpdateEscapeVectorMarker(true);
+                { long __p = Prof.Start(); if (_root != null && _root.activeSelf) UpdateEscapeVectorMarker(false); Prof.Stop("UpdateEscapeVectorMarker", __p); }
+                { long __p = Prof.Start(); if (_tacRoot != null && _tacRoot.activeSelf) UpdateEscapeVectorMarker(true); Prof.Stop("UpdateEscapeVectorMarker tac", __p); }
                 // v0.2.202: map projectiles (fired torpedoes and phasers) — per frame like the markers, separate pass.
-                if (_root != null && _root.activeSelf) UpdateProjectileGeometry(false);
-                if (_tacRoot != null && _tacRoot.activeSelf) UpdateProjectileGeometry(true);
+                { long __p = Prof.Start(); if (_root != null && _root.activeSelf) UpdateProjectileGeometry(false); Prof.Stop("UpdateProjectileGeometry", __p); }
+                { long __p = Prof.Start(); if (_tacRoot != null && _tacRoot.activeSelf) UpdateProjectileGeometry(true); Prof.Stop("UpdateProjectileGeometry tac", __p); }
                 // v0.2.107: PURPLE SPHERE GLOW — lerp the outer
                 // glow to purple inside an anomaly's range, back
                 // to normal outside (1 s both ways). Gated the
                 // same as the markers (sphere up + toggle on).
-                if (_root != null && _root.activeSelf) UpdateAnomalyGlow();
+                { long __p = Prof.Start(); if (_root != null && _root.activeSelf) UpdateAnomalyGlow(); Prof.Stop("UpdateAnomalyGlow", __p); }
                 // v0.2.153: ANOMALY BOUNDARY DIAG — bounding
                 // spheres + ship status effects + inside/outside
                 // boundary, logging only (0.5 s throttle,
                 // change-only). Gated the same as the glow.
-                if (_root != null && _root.activeSelf) UpdateAnomalyBoundaryDiag();
+                { long __p = Prof.Start(); if (_root != null && _root.activeSelf) UpdateAnomalyBoundaryDiag(); Prof.Stop("UpdateAnomalyBoundaryDiag", __p); }
                 // v0.2.138: SELECTION GRID (3x5 = 15 buttons) -
                 // Cleo's word 23 Nov ~22:38-22:48 EST. TEST and
                 // FREIGHTER were REMOVED in this version (they'd
@@ -1813,27 +1868,27 @@ namespace Flight3D.RollPatch
                 // test button for the panel; the mode move gates on
                 // the toggle only (the buttons must stay moved in
                 // IMPULSE/WARP too - they are how modes switch).
-                UpdateModeButtons();
-                UpdateCustomPanel();
+                { long __p = Prof.Start(); UpdateModeButtons(); Prof.Stop("UpdateModeButtons", __p); }
+                { long __p = Prof.Start(); UpdateCustomPanel(); Prof.Stop("UpdateCustomPanel", __p); }
                 // v0.2.129: OWN SHIP HULL/SHIELD BARS (fresh rewrite,
                 // wired to the sources the 128 differential logger
                 // proved). Same lifecycle as the panel; 4 Hz poll.
-                UpdateOwnShipBars();
+                { long __p = Prof.Start(); UpdateOwnShipBars(); Prof.Stop("UpdateOwnShipBars", __p); }
                 // v0.2.172: tactical bars (clone of helm bars
                 // at helm scale) - same lifecycle as the helm bars.
-                UpdateTacBars();
+                { long __p = Prof.Start(); UpdateTacBars(); Prof.Stop("UpdateTacBars", __p); }
                 // v0.2.138: SELECTION GRID (3x5 = 15 buttons) -
                 // layout only (placeholder names, no live entity
                 // data, no click wiring, no selection). Builds
                 // after the bars so it can measure from the
                 // divider; same lifecycle as the panel.
-                UpdateGridButtons();
+                { long __p = Prof.Start(); UpdateGridButtons(); Prof.Stop("UpdateGridButtons", __p); }
                 // v0.2.168 (tactical): the tactical grid follows
                 // the same lifecycle as the helm grid (build on
                 // the freed 2D-map rect, refresh at 5 Hz from the
                 // shared display order, bright tile follows the
                 // TACTICAL selection).
-                UpdateGridButtonsTac();
+                { long __p = Prof.Start(); UpdateGridButtonsTac(); Prof.Stop("UpdateGridButtonsTac", __p); }
                 // v0.2.157 (step 5 + reticle + step 6): per-frame
                 // selection sync (bright tile + reticles follow
                 // the game's helm / tactical selections) and the
@@ -1842,21 +1897,21 @@ namespace Flight3D.RollPatch
                 // sees this frame's selection on the NEXT frame
                 // (one frame of lag on the bright tile -
                 // invisible).
-                UpdateGridSelectionAndReticle();
+                { long __p = Prof.Start(); UpdateGridSelectionAndReticle(); Prof.Stop("UpdateGridSelectionAndReticle", __p); }
                 // v0.2.160 (detail panel): the selected-target
                 // panel right of the grid (model, name + status,
                 // shield/hull pies, distance + heading, < >
                 // arrows) + the top-right target UI hide. Runs
                 // after the selection sync so it sees this
                 // frame's helm selection.
-                UpdateDetailPanel();
+                { long __p = Prof.Start(); UpdateDetailPanel(); Prof.Stop("UpdateDetailPanel", __p); }
                 // v0.2.172: tactical detail panel + tactical
                 // chop (chevron / phaser / torpedo / scanning /
                 // top rows). Runs after the helm detail panel so
                 // the tac detail sees this frame's selection.
-                UpdateTacDetailPanel();
-                UpdateTacChop();
-                MapRotateTick();
+                { long __p = Prof.Start(); UpdateTacDetailPanel(); Prof.Stop("UpdateTacDetailPanel", __p); }
+                { long __p = Prof.Start(); UpdateTacChop(); Prof.Stop("UpdateTacChop", __p); }
+                { long __p = Prof.Start(); MapRotateTick(); Prof.Stop("MapRotateTick", __p); }
                 // v0.2.105: N-KEY SNAPSHOT (diagnostic tool) — N
                 // re-captures the CURRENT sizes/distances/shrink
                 // factors for the log on demand (the size-decision
@@ -1868,15 +1923,15 @@ namespace Flight3D.RollPatch
                 // sizing dial is removed, so there is no resize
                 // case anymore (the 151 ruling "N stays snapshot"
                 // holds in every case).
-                if (_root != null && _root.activeSelf && Flight3D.Enabled && Input.GetKeyDown(KeyCode.N)) LogSizeSnapshot();
+                { long __p = Prof.Start(); if (_root != null && _root.activeSelf && Flight3D.Enabled && Input.GetKeyDown(KeyCode.N)) LogSizeSnapshot(); Prof.Stop("LogSizeSnapshot", __p); }
                 // v0.2.81: flat-map hide sync, every frame (cheap
                 // bool checks; the full sweep runs only on a
                 // toggle flip or the 1 Hz re-scan below).
-                SyncFlatMapVisibility(false);
+                { long __p = Prof.Start(); SyncFlatMapVisibility(false); Prof.Stop("SyncFlatMapVisibility", __p); }
                 // v0.2.168 (tactical): the tactical 2D map hides
                 // the same way, on the same frame — never leave
                 // the tactical map visible while the sphere is up.
-                SyncTacFlatMapVisibility(false);
+                { long __p = Prof.Start(); SyncTacFlatMapVisibility(false); Prof.Stop("SyncTacFlatMapVisibility", __p); }
                 // v0.2.96: centre-ship spawn — retry EVERY frame
                 // until it builds (was: one attempt every 5 s from
                 // the 1 Hz section below). The own-ship icon
@@ -1921,8 +1976,12 @@ namespace Flight3D.RollPatch
                     // the white-cyan fallback.
                     UpdateCentreShipColour();
                 }
-                else
+                else if (Flight3D.Enabled)
                 {
+                    // Only with the toggle ON: this is a whole-scene scan
+                    // for the helm's map and then the sphere's full build
+                    // (meshes, materials, textures), and it ran every
+                    // second in the menus and in every toggle-OFF mission.
                     TryCreate();
                 }
                 // v0.2.168 (tactical): the 1 Hz tactical cycle —
@@ -1935,10 +1994,13 @@ namespace Flight3D.RollPatch
                     SyncTacFlatMapVisibility(true);
                     UpdateMarkerColours(_tacMarkers, true);
                 }
-                else
+                else if (Flight3D.Enabled)
                 {
                     TryCreateTac();
                 }
+                // The probes below only log, about the spheres: nothing
+                // to say while neither exists.
+                if (_root == null && _tacRoot == null) return;
                 // v0.2.173: mode-signal probe - 1 Hz change-only
                 // dump of every MapBase + NavMap member (both
                 // stations) + the mode-button actives. LOGGING
@@ -1953,6 +2015,7 @@ namespace Flight3D.RollPatch
             }
             catch (Exception e)
             {
+                _tickFailedUntil = Time.unscaledTime + 1f;
                 RollPatch.LogLine("sphere map: Tick failed (" + e.GetType().Name + ": " + e.Message + ") — sphere stays hidden; retry in 1 s.");
             }
         }
@@ -4899,7 +4962,7 @@ namespace Flight3D.RollPatch
                 if (_anomalyDiagFxManagerType == null) { fail = "SectorFXManager type not found in game assembly"; return false; }
                 if (_anomalyDiagFxManager == null)
                 {
-                    try { _anomalyDiagFxManager = UnityEngine.Object.FindObjectOfType(_anomalyDiagFxManagerType) as Component; } catch { _anomalyDiagFxManager = null; }
+                    try { _anomalyDiagFxManager = SceneScan.FirstActive(_anomalyDiagFxManagerType, 10f); } catch { _anomalyDiagFxManager = null; }
                     if (_anomalyDiagFxManager == null) { fail = "SectorFXManager instance not found in scene"; return false; }
                 }
                 if (_anomalyDiagCloudVolumesField == null)
@@ -5071,7 +5134,7 @@ namespace Flight3D.RollPatch
                     Vector3 shipW = Vector3.zero;
                     bool haveShip = false;
                     NavMapManager mgr = null;
-                    try { mgr = UnityEngine.Object.FindObjectOfType<NavMapManager>(); } catch { mgr = null; }
+                    try { mgr = CachedNavMapManager(); } catch { mgr = null; }
                     object ownShip = null;
                     if (mgr != null) { try { ownShip = mgr.OwnShip; } catch { ownShip = null; } }
                     Component shipComp = ownShip as Component;
@@ -5268,6 +5331,7 @@ namespace Flight3D.RollPatch
                 ms.anomalyFresnelColours = new Color[fresnelMesh.vertexCount];
                 for (int i = 0; i < ms.anomalyFresnelColours.Length; i++) ms.anomalyFresnelColours[i] = Color.white;
                 ms.anomalyFresnelLastUpdate = -1f;
+                ms.anomalyFresnelDone = false;
                 ms.anomalyFresnelLogged = false;
                 GameObject spin = new GameObject("AnomalySpin");
                 spin.transform.SetParent(ms.visualGo.transform, false);
@@ -6119,6 +6183,19 @@ namespace Flight3D.RollPatch
                 string camName = "unknown";
                 try { camName = cam.name; } catch { camName = "unknown"; }
                 Vector3 camLocal = ms.anomalyFresnelFilter.transform.InverseTransformPoint(cam.transform.position);
+                // Nothing to redo while the view of this anomaly has barely
+                // changed: the loop below goes over every vertex (25,000 an
+                // anomaly) and was run 10 times a second for each one, the
+                // largest single cost of the 3D code in a mission with
+                // anomalies (5-7 ms a frame with six of them).
+                {
+                    float moved = (camLocal - ms.anomalyFresnelCamDone).sqrMagnitude;
+                    float span = camLocal.sqrMagnitude;
+                    if (ms.anomalyFresnelDone && moved <= span * 0.0004f && Mathf.Abs(ms.distanceOpacity - ms.anomalyFresnelOpacityDone) < 0.02f) return;
+                    ms.anomalyFresnelDone = true;
+                    ms.anomalyFresnelCamDone = camLocal;
+                    ms.anomalyFresnelOpacityDone = ms.distanceOpacity;
+                }
                 float minF = 1f;
                 float maxF = 0f;
                 float maxDelta = 0f;
@@ -7379,7 +7456,8 @@ namespace Flight3D.RollPatch
                 seenSet.Clear();
                 HashSet<object> seen = seenSet;
                 int nullBodies = _bodyScanNullBodies;
-                float dt = Time.deltaTime;
+                float dt = _markerDt > 0f ? _markerDt : Time.deltaTime;
+                long profTarget = 0, profExtras = 0, profSize = 0, profOpacity = 0, profModel = 0, __t;
                 foreach (BodyScan scan in _bodyScan)
                 {
                     object body = scan.body;
@@ -7440,7 +7518,9 @@ namespace Flight3D.RollPatch
                     Vector3 target;
                     float distM;
                     if (!scan.havePos) continue;
+                    __t = Prof.Start();
                     bool haveTarget = TryMarkerTarget(scan.bodyPos, ownPos, ownRot, nav, out target, out distM);
+                    if (__t != 0) profTarget += System.Diagnostics.Stopwatch.GetTimestamp() - __t;
                     if (!haveTarget) continue;
                     if (distM >= 0f) ms.distM = distM;
                     // v0.2.112: distance opacity — computed once
@@ -7506,8 +7586,10 @@ namespace Flight3D.RollPatch
                     // the glow billboards behind the model while
                     // the marker is an objective and hides when
                     // it stops being one.
+                    __t = Prof.Start();
                     ApplyObjectiveStalk(ms);
                     UpdateObjectiveGlow(ms, tactical);
+                    if (__t != 0) profExtras += System.Diagnostics.Stopwatch.GetTimestamp() - __t;
                     if (!ms.active) { ms.go.SetActive(true); ms.active = true; }
                     // v0.2.97: Step 5 heading — snap the Visual to
                     // the true 3D heading (Qmarker = Qrel * Qlayflat,
@@ -7564,6 +7646,7 @@ namespace Flight3D.RollPatch
                     // saturates at 45 km), so its proximity boost
                     // is ~0 there — at 50 km it reads icon size,
                     // not icon size + boost.
+                    __t = Prof.Start();
                     if (ms.modelBuilt && ms.iconLongest > 0f)
                     {
                         try
@@ -7665,7 +7748,10 @@ namespace Flight3D.RollPatch
                     // retry. Applies to every marker, built or
                     // placeholder: the line + dot fade with their
                     // entity even before the model builds.
+                    if (__t != 0) profSize += System.Diagnostics.Stopwatch.GetTimestamp() - __t;
+                    __t = Prof.Start();
                     ApplyDistanceOpacity(ms);
+                    if (__t != 0) profOpacity += System.Diagnostics.Stopwatch.GetTimestamp() - __t;
                     // v0.2.97: Step 5 model clone — retry EVERY
                     // frame until the icon resolves (the shared
                     // "build model from icon when the icon
@@ -7675,10 +7761,23 @@ namespace Flight3D.RollPatch
                     // never model-less. Skip reasons dedupe per
                     // marker (LogMarkerModelSkip), so the log stays
                     // quiet while icons are still being created.
-                    if (!ms.modelBuilt) TryBuildMarkerModel(ms, body, tactical);
+                    // A model that isn't there yet is asked for 4 times a
+                    // second, not every frame.
+                    if (!ms.modelBuilt && Time.unscaledTime >= ms.modelRetryAt)
+                    {
+                        ms.modelRetryAt = Time.unscaledTime + 0.25f;
+                        __t = Prof.Start();
+                        TryBuildMarkerModel(ms, body, tactical);
+                        if (__t != 0) profModel += System.Diagnostics.Stopwatch.GetTimestamp() - __t;
+                    }
                 }
                 // Despawn: bodies that left BodyInfos (despawn is
                 // immediate — no ease-out, plan section 5).
+                Prof.Add("  markers: position", profTarget);
+                Prof.Add("  markers: objective stalk+glow", profExtras);
+                Prof.Add("  markers: size/fade/anomaly", profSize);
+                Prof.Add("  markers: opacity", profOpacity);
+                Prof.Add("  markers: model build retry", profModel);
                 if (markers.Count > 0)
                 {
                     List<object> gone = null;
@@ -12725,6 +12824,23 @@ namespace Flight3D.RollPatch
 
         private enum GridGroup { Enemy = 0, Freighter = 1, Anomaly = 2, Friendly = 3, Station = 4, Other = 5 }
 
+        // Where a candidate sorts on the target grid: lower is earlier.
+        private static int GridRank(GridCandidate c)
+        {
+            if (c == null) return 99;
+            if (c.isObjective) return 0;
+            switch (c.group)
+            {
+                case GridGroup.Enemy: return 1;
+                case GridGroup.Freighter: return 2; // neutral ships
+                case GridGroup.Other: return 3;     // unclassified (neutral) ships
+                case GridGroup.Station: return 4;
+                case GridGroup.Anomaly: return 5;
+                case GridGroup.Friendly: return 6;
+                default: return 7;
+            }
+        }
+
         private class GridCandidate
         {
             public object body;
@@ -13837,7 +13953,7 @@ namespace Flight3D.RollPatch
                     {
                         try
                         {
-                            NavMapManager mgr = UnityEngine.Object.FindObjectOfType<NavMapManager>();
+                            NavMapManager mgr = CachedNavMapManager();
                             if (mgr != null)
                             {
                                 _gridObjectiveNavMember = GridFindBodyMember(mgr.GetType(), GridObjectiveNavMembers);
@@ -14086,7 +14202,7 @@ namespace Flight3D.RollPatch
                 int showCount = 0;
                 try
                 {
-                    UnityEngine.Object[] icons = UnityEngine.Object.FindObjectsOfType(_gridObjDirProbe5Type);
+                    UnityEngine.Object[] icons = SceneScan.ActiveArray(_gridObjDirProbe5Type, 5f);
                     if (icons != null)
                     {
                         foreach (UnityEngine.Object io in icons)
@@ -15328,11 +15444,15 @@ namespace Flight3D.RollPatch
                     c.suffix = GridSuffixFor(ms.name);
                     cands.Add(c);
                 }
+                // Order (30 Nov 2026): objectives first, then enemies,
+                // then neutral ships, then the rest, and allied ships
+                // LAST - nearest first within each. With 24 slots and a
+                // fleet of allies around you (Fleet Battle: 27), allies
+                // sorted ahead of anything pushed it off the grid.
                 cands.Sort(delegate (GridCandidate a, GridCandidate b)
                 {
-                    int g = ((int)a.group).CompareTo((int)b.group);
+                    int g = GridRank(a).CompareTo(GridRank(b));
                     if (g != 0) return g;
-                    if (a.isObjective != b.isObjective) return a.isObjective ? -1 : 1;
                     return a.distM.CompareTo(b.distM);
                 });
                 List<GridCandidate> shown = _gridShownReuse;
@@ -15358,7 +15478,7 @@ namespace Flight3D.RollPatch
                         int at = shown.Count;
                         for (int i = 0; i < shown.Count; i++)
                         {
-                            if ((int)shown[i].group >= (int)objective.group) { at = i; break; }
+                            if (GridRank(shown[i]) >= GridRank(objective)) { at = i; break; }
                         }
                         shown.Insert(at, objective);
                         RollPatch.LogLine("sphere map: grid: objective '" + objective.ms.name + "' takes a slot (displaced '" + displaced.ms.name + "'; " + cands.Count + " entities, 24 slots).");
@@ -16717,6 +16837,10 @@ namespace Flight3D.RollPatch
         private static readonly float ProjBeamGlowAlpha = 0.35f;
         private const int ProjGlowRenderQueue = SelRetRenderQueue - 1;
         private static readonly float ProjScanIntervalS = 0.1f;
+        // How old the kept list of all bolts / torpedoes may get (SceneScan):
+        // they are reused from shot to shot, so a new one only appears when a
+        // ship does.
+        private static readonly float ProjPoolRefreshS = 5f;
         private static readonly float ProjTorpMapLengthM = 0.016f; // v0.2.209 (item 4): was 0.008 - the torpedo was built but too small to see
         private static readonly string ProjBoltFireShipField = "CICJEEAADBB";
         private static readonly string ProjBoltMuzzleField = "ICKPKHMHKKG";
@@ -17300,14 +17424,15 @@ namespace Flight3D.RollPatch
                     _projLiveTorps.Clear();
                     try
                     {
-                        UnityEngine.Object[] found = UnityEngine.Object.FindObjectsOfType(_projBoltType);
-                        if (found != null) foreach (UnityEngine.Object o in found) { Component c = o as Component; if (c != null && c.gameObject != null && c.gameObject.activeInHierarchy) _projLiveBolts.Add(c); }
+                        // Not FindObjectsOfType every 0.1 s (two whole-scene
+                        // searches, ~11 ms each in a large battle): the kept
+                        // list of every bolt, filtered for the live ones.
+                        SceneScan.Active(_projBoltType, ProjPoolRefreshS, _projLiveBolts);
                     }
                     catch { }
                     try
                     {
-                        UnityEngine.Object[] found = UnityEngine.Object.FindObjectsOfType(_projTorpType);
-                        if (found != null) foreach (UnityEngine.Object o in found) { Component c = o as Component; if (c != null && c.gameObject != null && c.gameObject.activeInHierarchy) _projLiveTorps.Add(c); }
+                        SceneScan.Active(_projTorpType, ProjPoolRefreshS, _projLiveTorps);
                     }
                     catch { }
                 }
@@ -19520,7 +19645,7 @@ namespace Flight3D.RollPatch
                     return false;
                 }
                 object helm = null;
-                try { helm = UnityEngine.Object.FindObjectOfType(helmType); } catch { helm = null; }
+                try { helm = SceneScan.FirstActive(helmType, 5f); } catch { helm = null; }
                 if (helm == null)
                 {
                     RollPatch.LogLine("sphere map: detail: top-right hide: no ConsoleHelm instance in the scene - the game's target UI stays visible.");
@@ -20244,7 +20369,7 @@ namespace Flight3D.RollPatch
                     return false;
                 }
                 object helm = null;
-                try { helm = UnityEngine.Object.FindObjectOfType(helmType); } catch { helm = null; }
+                try { helm = SceneScan.FirstActive(helmType, 5f); } catch { helm = null; }
                 if (helm == null)
                 {
                     RollPatch.LogLine("sphere map: detail: cycle: no ConsoleHelm instance - arrows fall back to the grid order.");
@@ -22699,7 +22824,7 @@ private static bool TacDetailResolveCycle()
                     return false;
                 }
                 object helm = null;
-                try { helm = UnityEngine.Object.FindObjectOfType(helmType); } catch { helm = null; }
+                try { helm = SceneScan.FirstActive(helmType, 5f); } catch { helm = null; }
                 if (helm == null)
                 {
                     RollPatch.LogLine("sphere map: detail (tactical): cycle: no ConsoleTactical instance - arrows fall back to the grid order.");
@@ -26731,7 +26856,7 @@ private static void TacDetailOfferHands()
         private static TacticalTargetUI Tac178ResolveScanUI()
         {
             if (_tac178ScanUI != null) return _tac178ScanUI;
-            try { _tac178ScanUI = UnityEngine.Object.FindObjectOfType<TacticalTargetUI>(); } catch { _tac178ScanUI = null; }
+            try { _tac178ScanUI = SceneScan.FirstActive(typeof(TacticalTargetUI), 5f) as TacticalTargetUI; } catch { _tac178ScanUI = null; }
             return _tac178ScanUI;
         }
 
@@ -29594,6 +29719,7 @@ private static void TacDetailOfferHands()
             ms.anomalyFresnelNormals = null;
             ms.anomalyFresnelColours = null;
             ms.anomalyFresnelLastUpdate = -1f;
+            ms.anomalyFresnelDone = false;
             ms.anomalyFresnelLogged = false;
         }
 
@@ -29806,7 +29932,7 @@ private static void TacDetailOfferHands()
                     {
                         if (_anomalyDiagOpsPanel == null)
                         {
-                            try { _anomalyDiagOpsPanel = UnityEngine.Object.FindObjectOfType(_anomalyDiagOpsPanelType) as Component; } catch { _anomalyDiagOpsPanel = null; }
+                            try { _anomalyDiagOpsPanel = SceneScan.FirstActive(_anomalyDiagOpsPanelType, 10f); } catch { _anomalyDiagOpsPanel = null; }
                         }
                         if (_anomalyDiagOpsPanel != null)
                         {
@@ -29864,7 +29990,7 @@ private static void TacDetailOfferHands()
                 try
                 {
                     NavMapManager mgr = null;
-                    try { mgr = UnityEngine.Object.FindObjectOfType<NavMapManager>(); } catch { mgr = null; }
+                    try { mgr = CachedNavMapManager(); } catch { mgr = null; }
                     object ownShip = null;
                     if (mgr != null) { try { ownShip = mgr.OwnShip; } catch { ownShip = null; } }
                     Component shipComp = ownShip as Component;
@@ -32614,6 +32740,8 @@ private static void TacDetailOfferHands()
         // buttons 0-11 and 18-23 + both detail arrows). The console
         // object is only active while its station is seated, so a
         // missing console still skips (the offer cycles and retries).
+        private static readonly List<Component> _tstRegisterAnims = new List<Component>();
+
         private static string RegisterTestButtonHand(HandInteraction hand, string consoleTypeName = "ConsoleHelm")
         {
             try
@@ -32635,12 +32763,16 @@ private static void TacDetailOfferHands()
                 try
                 {
                     Type helmType = asm.GetType(consoleTypeName);
-                    if (helmType != null) helmConsole = UnityEngine.Object.FindObjectOfType(helmType) as Component;
+                    // Kept for 5 s (SceneScan): this runs once per clone hand,
+                    // some 45 in a row, and with no such console in the scene
+                    // (a station the AI crews) each search came back empty
+                    // after ~11 ms: a half-second freeze every 12 s.
+                    if (helmType != null) helmConsole = SceneScan.FirstActive(helmType, 5f);
                 }
                 catch { helmConsole = null; }
                 if (helmConsole == null) return "registration skipped (no " + consoleTypeName + " instance).";
                 UnityEngine.Object[] anims = null;
-                try { anims = UnityEngine.Object.FindObjectsOfType(_tstHandAnimatorType); } catch { anims = null; }
+                try { SceneScan.Active(_tstHandAnimatorType, 5f, _tstRegisterAnims); anims = _tstRegisterAnims.ToArray(); } catch { anims = null; }
                 if (anims == null || anims.Length == 0) return "registration skipped (no HandAnimator instances).";
                 int rescanned = 0, rescanFail = 0, appended = 0, appendFail = 0, available = 0;
                 foreach (UnityEngine.Object a in anims)
@@ -32997,6 +33129,13 @@ private static void TacDetailOfferHands()
         // (and its destroyed-clone prune) always lands first.
         internal static void HandAnimator_BatchUpdate_Prefix(object __instance)
         {
+            long __prof = Prof.Start();
+            try { HandBatchPrefixRun(__instance); }
+            finally { Prof.Stop("patch: hand animator prefix (sphere)", __prof); }
+        }
+
+        private static void HandBatchPrefixRun(object __instance)
+        {
             try
             {
                 if (__instance == null) return;
@@ -33013,6 +33152,13 @@ private static void TacDetailOfferHands()
         // every availability rebuild; see TstInjectSetup for why
         // the offer alone can never make a clone available.
         internal static void HandAnimator_BatchUpdate_Postfix(object __instance)
+        {
+            long __prof = Prof.Start();
+            try { HandBatchPostfixRun(__instance); }
+            finally { Prof.Stop("patch: hand animator postfix (sphere)", __prof); }
+        }
+
+        private static void HandBatchPostfixRun(object __instance)
         {
             try
             {

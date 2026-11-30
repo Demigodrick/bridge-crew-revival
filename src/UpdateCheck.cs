@@ -297,13 +297,17 @@ namespace StbcRevival
         private static string DesignerPath => Path.Combine(Path.Combine(Paths.BepInExRootPath, "bridges"), Designer.Substring("designer/".Length));
 
         // A path from SHA256SUMS that's one of ours and safe to write, plain names only: ships/<ship>/<file>,
-        // galaxies/<file>.json or bridges/science/<file>.json.
+        // galaxies/<file>.json, bridges/science/<file>.json or plugins/RollPatchData|PhaserData/<file>.
         internal static bool IsAssetPath(string path)
         {
             if (path.Contains("..") || path.Contains("\\")) return false;
-            foreach (char c in path) if (!(char.IsLetterOrDigit(c) || c == '.' || c == '_' || c == '-' || c == '/')) return false;
             var parts = path.Split('/');
-            foreach (var part in parts) if (part.Length == 0) return false;
+            // 3D movement's art (BepInEx/plugins/RollPatchData and PhaserData, beside the DLL that reads it): some of
+            // its names have a space ("phaser cone.obj"), allowed here only.
+            bool flightData = parts.Length == 3 && parts[0] == "plugins" && (parts[1] == "RollPatchData" || parts[1] == "PhaserData");
+            foreach (char c in path) if (!(char.IsLetterOrDigit(c) || c == '.' || c == '_' || c == '-' || c == '/' || (flightData && c == ' '))) return false;
+            foreach (var part in parts) if (part.Trim().Length == 0 || part != part.Trim()) return false;
+            if (flightData) return true;
             if (parts[0] == "ships") return parts.Length == 3;
             if (parts[0] == "galaxies") return parts.Length == 2 && parts[1].EndsWith(".json", StringComparison.Ordinal);
             // The science console's positions (BepInEx/bridges/science): the mod's own, never a player's layout files,

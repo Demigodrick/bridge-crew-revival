@@ -412,7 +412,10 @@ namespace Flight3D.RollPatch
             try
             {
                 var uis = Diag13SceneObjects(typeof(UI.KeybindUI));
-                if (uis.Count == 0) return RowsAdded;
+                // No menu alive: nothing lacks rows (the next one gets
+                // them from the Awake prefix), so the poll can rest
+                // instead of scanning every second until one exists.
+                if (uis.Count == 0) return true;
                 foreach (var c in uis)
                 {
                     var ui = c as UI.KeybindUI;
@@ -647,6 +650,17 @@ namespace Flight3D.RollPatch
         internal static void HandAnimator_Rebuild_Prefix(object __instance,
             ref HandInteraction[] __state)
         {
+            long __prof = Prof.Start();
+            try { HandRebuildPrefixRun(__instance, ref __state); }
+            finally { Prof.Stop("patch: hand animator prefix (keys)", __prof); }
+        }
+
+        private static FieldInfo _handsFieldCached, _pauseFieldCached;
+        private static readonly Dictionary<int, UI.KeybindUI> _keybindUiByMenu = new Dictionary<int, UI.KeybindUI>();
+
+        private static void HandRebuildPrefixRun(object __instance,
+            ref HandInteraction[] __state)
+        {
             __state = null;
             try
             {
@@ -655,13 +669,25 @@ namespace Flight3D.RollPatch
                 if (animator == null) return;
                 // Verified live metadata names (the decompiler aliases are
                 // _handInteractions and _pauseMenuUI respectively).
-                var handsField = AccessTools.Field(animator.GetType(), "ADKCNGOPPMB");
-                var pauseField = AccessTools.Field(animator.GetType(), "MDFFKJCIHFP");
+                if (_handsFieldCached == null) _handsFieldCached = AccessTools.Field(animator.GetType(), "ADKCNGOPPMB");
+                if (_pauseFieldCached == null) _pauseFieldCached = AccessTools.Field(animator.GetType(), "MDFFKJCIHFP");
+                var handsField = _handsFieldCached;
+                var pauseField = _pauseFieldCached;
                 if (handsField == null || pauseField == null) return;
 
                 var pauseMenu = pauseField.GetValue(animator) as Component;
                 if (pauseMenu == null) return;
-                var ui = pauseMenu.GetComponentInChildren<UI.KeybindUI>(true);
+                // Pause menu closed: no key rows to offer. This ran a deep
+                // search of the menu for every hand animator every frame
+                // (0.9 ms a frame in a mission).
+                if (!pauseMenu.gameObject.activeInHierarchy) return;
+                int menuId = pauseMenu.GetInstanceID();
+                UI.KeybindUI ui;
+                if (!_keybindUiByMenu.TryGetValue(menuId, out ui) || ui == null)
+                {
+                    ui = pauseMenu.GetComponentInChildren<UI.KeybindUI>(true);
+                    _keybindUiByMenu[menuId] = ui;
+                }
                 if (ui == null) return;
                 var buttons = Traverse.Create(ui).Field("_keybinds").GetValue<KeybindButton[]>();
                 if (buttons == null) return;
@@ -702,6 +728,14 @@ namespace Flight3D.RollPatch
         }
 
         internal static void HandAnimator_Rebuild_Postfix(object __instance,
+            HandInteraction[] __state)
+        {
+            long __prof = Prof.Start();
+            try { HandRebuildPostfixRun(__instance, __state); }
+            finally { Prof.Stop("patch: hand animator postfix (keys)", __prof); }
+        }
+
+        private static void HandRebuildPostfixRun(object __instance,
             HandInteraction[] __state)
         {
             if (__instance == null) return;

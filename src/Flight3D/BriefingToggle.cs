@@ -97,6 +97,7 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
+using StbcRevival;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -251,6 +252,20 @@ namespace Flight3D.RollPatch
             // (1) Out of the mission ToggleGroup. (2) Fresh listeners: the
             // clone inherits OnProceduralToggled, which would set the
             // mission type to Procedural on every click.
+            // Out of the GAME TYPE group, properly. The copy registered
+            // itself with the procedural row's ToggleGroup when it was
+            // made (Toggle.OnEnable), and Unity's group setter does not
+            // take it back out (it clears the field first, then has no
+            // old group left to unregister from). Left in, the group
+            // switched this toggle OFF whenever a game type was ticked:
+            // turn 3D MOVEMENT on, pick REVIVAL MISSIONS, and the mission
+            // launched with it off (seen live, 29 Nov 2026).
+            var oldGroup = toggle.group;
+            if (oldGroup != null)
+            {
+                try { oldGroup.UnregisterToggle(toggle); }
+                catch (Exception e) { RollPatch.LogLine("3D MOVEMENT: couldn't leave the game-type toggle group: " + e.Message); }
+            }
             toggle.group = null;
             toggle.onValueChanged = new Toggle.ToggleEvent();
             toggle.isOn = false;
@@ -425,6 +440,34 @@ namespace Flight3D.RollPatch
                 + " (host set room prop F3D=" + on + "; " + Flight3D.RoomDiagnostics() + ").");
         }
 
+        // The ship the crew flies when it is not the plain Aegis, or null.
+        // Checked twice a second (the PvP picks are room-property reads).
+        private static float _shipCheckAt;
+        private static string _unsupportedShip;
+        private static string UnsupportedShip()
+        {
+            if (Time.unscaledTime < _shipCheckAt) return _unsupportedShip;
+            _shipCheckAt = Time.unscaledTime + 0.5f;
+            string found = null;
+            try
+            {
+                if (PvpLobby.InPvpRoom)
+                {
+                    int a = PvpShipChoice.Of("A"), b = PvpShipChoice.Of("B");
+                    if (a != PvpShipChoice.Aegis) found = "ship A: " + PvpShipChoice.Name(a);
+                    else if (b != PvpShipChoice.Aegis) found = "ship B: " + PvpShipChoice.Name(b);
+                }
+                else
+                {
+                    var custom = CustomShip.FlownNow;
+                    if (custom != null) found = custom.Name;
+                }
+            }
+            catch { found = null; } // fail open, as the stock toggle read does
+            _unsupportedShip = found;
+            return found;
+        }
+
         private static void Refresh_Postfix(ConsoleBriefingRoom __instance)
         {
             var console = __instance;
@@ -474,6 +517,20 @@ namespace Flight3D.RollPatch
                 if (aegisTgl != null && aegisTgl.isOn) shipName = "AEGIS";
                 else if (entTgl != null && entTgl.isOn) shipName = "Enterprise";
                 else if (tngTgl != null && tngTgl.isOn) shipName = "TNG";
+                // Revival's own ship classes (Defiant, Excelsior, Intrepid...)
+                // keep the Aegis toggle on underneath (ShipChoice.Chose), and
+                // a PvP room has a pick per ship (PvpShipChoice): neither is
+                // the Aegis's bridge, so the stock toggle alone is not enough.
+                string unsupported = UnsupportedShip();
+                if (unsupported != null) { aegisSelected = false; shipName = unsupported; }
+                // Hiding the toggle must not leave the room's choice ON with
+                // no control to switch it off: the host resets it.
+                if (!aegisSelected && Flight3D.Enabled && Flight3D.HostingOrAlone())
+                {
+                    Flight3D.Enabled = false;
+                    Flight3D.WriteProp(false);
+                    RollPatch.LogLine("3D MOVEMENT reset to OFF (selected ship: " + shipName + " - the Aegis only).");
+                }
                 GameObject toggleGO = toggle.gameObject;
                 if (toggleGO != null && toggleGO.activeSelf != aegisSelected)
                 {

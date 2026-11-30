@@ -153,7 +153,7 @@ namespace EnemyAI
         // Option B bracket check (merge plan section 4.2): the
         // MHHGGHHKMKN patch order on AgentShip must be prefixes
         // [save 800, Revival 400, restore 300] and postfixes
-        // [Revival 400, ScienceEffects 600, ours 800]. Log the
+        // [ScienceEffects (High), Revival 400, ours 0 (Last)]. Log the
         // effective order on the first mission sample (deferred —
         // see Register) so a wrong order is visible in
         // enemy-ai.log instead of silent.
@@ -193,7 +193,8 @@ namespace EnemyAI
             Array.Sort(prefixes, (a, b) => b.priority.CompareTo(a.priority));
             Patch[] postfixes = new Patch[info.Postfixes.Count];
             info.Postfixes.CopyTo(postfixes, 0);
-            Array.Sort(postfixes, (a, b) => a.priority.CompareTo(b.priority));
+            // The order they run in: postfixes too go from the highest priority down.
+            Array.Sort(postfixes, (a, b) => b.priority.CompareTo(a.priority));
             string pre = "";
             for (int i = 0; i < prefixes.Length; i++)
             {
@@ -236,15 +237,23 @@ namespace EnemyAI
 
         // Diag runs on the host only (the AI tree only ticks there).
         // Returns false on a client, and logs the fact exactly once.
+        // And only in a 3D MOVEMENT mission: with the toggle off this
+        // used to write a line per AI ship per second (flushed to disk)
+        // on every host, in every mission. Off is stock Revival: no
+        // samples, no event lines.
         internal static bool DiagActive()
         {
-            if (EnemyAIRoomGate.IsHostOrSolo()) return true;
-            if (!HostOnlyWarned)
+            if (!EnemyAIRoomGate.IsHostOrSolo())
             {
-                HostOnlyWarned = true;
-                Write("NOTHOST diag idle: this client is not the host, AI state is host-side only");
+                if (!HostOnlyWarned)
+                {
+                    HostOnlyWarned = true;
+                    Write("NOTHOST diag idle: this client is not the host, AI state is host-side only");
+                }
+                return false;
             }
-            return false;
+            bool? f3d = EnemyAIRoomGate.ReadF3D();
+            return f3d.HasValue && f3d.Value;
         }
     }
 }

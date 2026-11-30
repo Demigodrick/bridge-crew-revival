@@ -434,8 +434,12 @@ function Install-BridgeCrewRevival([string]$GameDir, [bool]$Uninstall, [string]$
 
     if ($Uninstall) {
         Step "2. Removing Bridge Crew Revival"
-        foreach ($name in "StbcRevival.dll", "StbcRevival.pdb", "StbcCore.dll", "StbcCore.pdb") {
         foreach ($d in "RollPatchData", "PhaserData") { Remove-Item -Recurse -Force -LiteralPath (Join-Path $plugins $d) -ErrorAction SilentlyContinue }
+        foreach ($log in "roll-patch.log", "roll-patch.prev.log", "phaser-cone.log", "enemy-ai.log") {
+            Remove-Item -LiteralPath (Join-Path (Join-Path $GameDir "BepInEx") $log) -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath (Join-Path $plugins $log) -ErrorAction SilentlyContinue
+        }
+        foreach ($name in "StbcRevival.dll", "StbcRevival.pdb", "StbcCore.dll", "StbcCore.pdb") {
             Remove-Item -LiteralPath (Join-Path $plugins $name) -ErrorAction SilentlyContinue
         }
         $native = Join-Path $GameDir "BepInEx\native"

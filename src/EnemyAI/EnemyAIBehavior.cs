@@ -2118,6 +2118,13 @@ namespace EnemyAI
         // __args[0] is the blackboard, taken by position.
         static void Postfix(object[] __args, KHPMPDKIJPG __instance)
         {
+            long __prof = global::Flight3D.RollPatch.Prof.Start();
+            try { Run(__args, __instance); }
+            finally { global::Flight3D.RollPatch.Prof.Stop("enemy AI: target", __prof); }
+        }
+
+        private static void Run(object[] __args, KHPMPDKIJPG __instance)
+        {
             try
             {
                 if (__args == null || __args.Length < 1) return;
@@ -2162,6 +2169,13 @@ namespace EnemyAI
         // nav tick. The BT node itself evaluates on the tree tick
         // (~0.3-0.5 s), so the effective decision cadence is ~2-4 Hz.
         static void Postfix(object[] __args, GINLNFBFJEB __instance, LECHLIEBBEM __result)
+        {
+            long __prof = global::Flight3D.RollPatch.Prof.Start();
+            try { Run(__args, __instance, __result); }
+            finally { global::Flight3D.RollPatch.Prof.Stop("enemy AI: nav", __prof); }
+        }
+
+        private static void Run(object[] __args, GINLNFBFJEB __instance, LECHLIEBBEM __result)
         {
             try
             {
@@ -2419,7 +2433,9 @@ namespace EnemyAI
                 BehaviorState st = EnemyAIBehavior.GetState(__instance);
                 if (st == null) return;
                 if (!EnemyAIBehavior.GateOpen()) return;
+                long __prof = global::Flight3D.RollPatch.Prof.Start();
                 EnemyAIBehavior.Backstop(__instance, st);
+                global::Flight3D.RollPatch.Prof.Stop("enemy AI: backstop", __prof);
             }
             catch (Exception e) { EnemyAIPlugin.Write("BACKSTOP error: " + e.Message); }
         }
