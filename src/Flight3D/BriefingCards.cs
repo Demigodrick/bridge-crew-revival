@@ -80,6 +80,12 @@ namespace Flight3D.RollPatch
         // Camera-proximity seat fallback radius.
         private const float SeatProximityM = 2.5f;
 
+        // The height the cards sit at (set with their positions), and the
+        // gap between the two when both are shown.
+        private static float _cardY;
+        private static bool _cardYSet;
+        private const float BothGapM = 0.02f;
+
         private class CardSet
         {
             public ConsoleBriefingRoom console;
@@ -523,6 +529,7 @@ namespace Flight3D.RollPatch
                     // card sits up on the lip, bottom edge resting
                     // on it.
                     cardPos.y = lipY + CardLiftM;
+                    _cardY = cardPos.y; _cardYSet = true;
                     // v0.2.217: FLIP IT AROUND - the 216 facing
                     // (faceDir = console - cardPos) still showed
                     // the back to the player, text mirrored
@@ -761,8 +768,24 @@ namespace Flight3D.RollPatch
             // seat. Flight3D.Enabled is the toggle state (set
             // from the F3D room prop in the briefing room).
             bool f3d = Flight3D.Enabled;
-            bool showHelm = f3d && isHelm && (atSeat || nearSeat);
-            bool showTac = f3d && isTac && (atSeat || nearSeat);
+            // Anyone NOT on helm or tactical (the captain - who is the one
+            // switching 3D MOVEMENT on - an engineer, or a player with no
+            // role yet, as when alone) sees BOTH cards, the helm's above
+            // the tactical's: they used to see none, so the player who
+            // turned 3D on never saw what it does.
+            bool both = f3d && !isHelm && !isTac && (atSeat || nearSeat);
+            bool showHelm = f3d && (isHelm || both) && (atSeat || nearSeat);
+            bool showTac = f3d && (isTac || both) && (atSeat || nearSeat);
+            try
+            {
+                if (_cardYSet && set.helm != null)
+                {
+                    float wantY = _cardY + (both ? CardHeightM + BothGapM : 0f);
+                    Vector3 hp = set.helm.transform.position;
+                    if (Mathf.Abs(hp.y - wantY) > 0.0005f) { hp.y = wantY; set.helm.transform.position = hp; }
+                }
+            }
+            catch { }
             try
             {
                 if (set.helm != null && set.helm.activeSelf != showHelm) set.helm.SetActive(showHelm);
@@ -830,6 +853,7 @@ namespace Flight3D.RollPatch
             foreach (CardSet s2 in _sets.Values)
             {
                 if (s2 == null) continue;
+                if (s2.helm != null && s2.helm.activeSelf && s2.tactical != null && s2.tactical.activeSelf) { vis = "HELM + TACTICAL S" + s2.seatIndex; break; }
                 if (s2.helm != null && s2.helm.activeSelf) { vis = "HELM S" + s2.seatIndex; break; }
                 if (s2.tactical != null && s2.tactical.activeSelf) { vis = "TACTICAL S" + s2.seatIndex; break; }
             }
