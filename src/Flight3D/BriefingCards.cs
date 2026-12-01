@@ -86,6 +86,25 @@ namespace Flight3D.RollPatch
         private static bool _cardYSet;
         private const float BothGapM = 0.02f;
 
+        // The cards are up for this stretch of 3D MOVEMENT being on (the one time they show).
+        private static bool _tutorialThisTime;
+
+        private static bool TutorialSeen()
+        {
+            try { return StbcRevival.MergedConfig.Flight3DTutorialSeen != null && StbcRevival.MergedConfig.Flight3DTutorialSeen.Value; }
+            catch { return false; }
+        }
+
+        private static void MarkTutorialSeen()
+        {
+            try
+            {
+                if (StbcRevival.MergedConfig.Flight3DTutorialSeen != null) StbcRevival.MergedConfig.Flight3DTutorialSeen.Value = true;
+                RollPatch.LogLine("BRIEFING CARDS: shown for the first time; recorded ([Flight3D] TutorialSeen = true), not shown again.");
+            }
+            catch (Exception e) { RollPatch.LogLine("BRIEFING CARDS: could not record that the cards were shown (" + e.Message + "); they may show again."); }
+        }
+
         private class CardSet
         {
             public ConsoleBriefingRoom console;
@@ -768,14 +787,22 @@ namespace Flight3D.RollPatch
             // seat. Flight3D.Enabled is the toggle state (set
             // from the F3D room prop in the briefing room).
             bool f3d = Flight3D.Enabled;
-            // Anyone NOT on helm or tactical (the captain - who is the one
-            // switching 3D MOVEMENT on - an engineer, or a player with no
-            // role yet, as when alone) sees BOTH cards, the helm's above
-            // the tactical's: they used to see none, so the player who
-            // turned 3D on never saw what it does.
-            bool both = f3d && !isHelm && !isTac && (atSeat || nearSeat);
-            bool showHelm = f3d && (isHelm || both) && (atSeat || nearSeat);
-            bool showTac = f3d && (isTac || both) && (atSeat || nearSeat);
+            // Everyone sees BOTH cards, the helm's above the tactical's,
+            // whatever their role (1 Dec 2026): the captain who switches
+            // 3D MOVEMENT on, and anyone who may take either station later.
+            // And only ONCE per player: the first time 3D MOVEMENT is on
+            // in a briefing room, for as long as it stays on there. It is
+            // recorded in the config ([Flight3D] TutorialSeen) the moment
+            // the cards go up, so later briefing rooms show nothing.
+            if (!f3d) _tutorialThisTime = false;
+            else if (!_tutorialThisTime && (atSeat || nearSeat) && !TutorialSeen())
+            {
+                _tutorialThisTime = true;
+                MarkTutorialSeen();
+            }
+            bool both = f3d && _tutorialThisTime && (atSeat || nearSeat);
+            bool showHelm = both;
+            bool showTac = both;
             try
             {
                 if (_cardYSet && set.helm != null)
