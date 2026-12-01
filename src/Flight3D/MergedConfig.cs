@@ -26,6 +26,7 @@ namespace StbcRevival
         internal static ConfigEntry<float> PhaserFresnelRimAlpha;
         internal static ConfigEntry<bool> EnemyBehaviorEnabled;
         internal static ConfigEntry<bool> Flight3DPerfLog;
+        internal static ConfigEntry<bool> Flight3DTutorialSeen;
 
         internal static void BindAndMigrate(ConfigFile config)
         {
@@ -50,6 +51,9 @@ namespace StbcRevival
 
             Flight3DPerfLog = config.Bind("Flight3D", "PerfLog", false,
                 "A development setting. While 3D MOVEMENT is on, time the 3D code's steps and write a \"perf:\" line to BepInEx/roll-patch.log every 10 seconds (milliseconds per frame for each step).");
+
+            Flight3DTutorialSeen = config.Bind("Flight3D", "TutorialSeen", false,
+                "The 3D MOVEMENT instruction cards (helm and tactical) show in the briefing room the first time 3D MOVEMENT is switched on, and this is then set to true. Set it back to false to see them again.");
 
             try { config.Save(); } catch { }
 
