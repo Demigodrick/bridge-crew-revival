@@ -85,9 +85,21 @@ namespace Flight3D.RollPatch
         private static float _cardY;
         private static bool _cardYSet;
         private const float BothGapM = 0.02f;
+        // The tutorial as one card, 2 x 2 (1 Dec 2026): Welcome and "Helm and Tactical, Upgraded" on top, Helm Specifics
+        // and Tactical Specifics under them, cut from Cleo's two strips (each three 672 px panels, 14 px apart) into one
+        // texture, and shown this wide (its height from the texture: about 0.91 m), bottom edge where the strips' was.
+        private const float ComboWidthM = 1.2f;
+        private const int PanelW = 672, PanelGap = 14;
+        private static readonly int[] PanelX = { 2, 688, 1374 };
 
         // The cards are up for this stretch of 3D MOVEMENT being on (the one time they show).
         private static bool _tutorialThisTime;
+        // The 2x2 tutorial goes after TutorialSeconds, or as soon as the game type (or the Revival mission) changes:
+        // whoever is reading has had their minute, or the crew has moved on to choosing a mission.
+        private const float TutorialSeconds = 60f;
+        private static float _tutorialShownAt;
+        private static string _tutorialMode;
+        private static bool _tutorialEnded;
 
         private static bool TutorialSeen()
         {
@@ -119,6 +131,7 @@ namespace Flight3D.RollPatch
             new Dictionary<ConsoleBriefingRoom, CardSet>();
         private static Texture2D _helmTex;
         private static Texture2D _tacTex;
+        private static Texture2D _comboTex;
         private static bool _texTried;
         private static Vector3 _tableCentre;
         private static bool _centreSet;
@@ -325,7 +338,43 @@ namespace Flight3D.RollPatch
                 return false;
             }
             RollPatch.LogLine("BRIEFING CARDS: textures loaded (helm " + _helmTex.width + "x" + _helmTex.height + ", tactical " + _tacTex.width + "x" + _tacTex.height + ").");
+            _comboTex = Combine(_helmTex, _tacTex);
+            if (_comboTex == null) { RollPatch.LogLine("BRIEFING CARDS: the strips aren't three panels of " + PanelW + " px; cards hidden."); return false; }
+            RollPatch.LogLine("BRIEFING CARDS: 2x2 card made (" + _comboTex.width + "x" + _comboTex.height + ").");
             return true;
+        }
+
+        // The four panels into one 2 x 2 texture (rows bottom-up in Unity: the top row is the higher y).
+        private static Texture2D Combine(Texture2D helm, Texture2D tac)
+        {
+            try
+            {
+                int h = helm.height;
+                if (tac.height != h || helm.width < PanelX[2] + PanelW || tac.width < PanelX[2] + PanelW) return null;
+                int slot = PanelW + PanelGap, w = 2 * slot, height = 2 * h + PanelGap;
+                var tex = new Texture2D(w, height, TextureFormat.ARGB32, false) { name = "Flight3D_BriefingCards_2x2", hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp };
+                var clear = new Color[w * height];
+                tex.SetPixels(clear);
+                int x0 = PanelGap / 2, x1 = slot + PanelGap / 2, top = h + PanelGap;
+                tex.SetPixels(x0, top, PanelW, h, helm.GetPixels(PanelX[0], 0, PanelW, h)); // Welcome
+                tex.SetPixels(x1, top, PanelW, h, helm.GetPixels(PanelX[1], 0, PanelW, h)); // Helm and Tactical, Upgraded
+                tex.SetPixels(x0, 0, PanelW, h, helm.GetPixels(PanelX[2], 0, PanelW, h));   // Helm Specifics
+                tex.SetPixels(x1, 0, PanelW, h, tac.GetPixels(PanelX[2], 0, PanelW, h));    // Tactical Specifics
+                tex.Apply(true, false);
+                return tex;
+            }
+            catch (System.Exception e) { RollPatch.LogLine("BRIEFING CARDS: making the 2x2 card: " + e.Message); return null; }
+        }
+
+        private static float ComboHeightM => _comboTex == null ? CardHeightM : ComboWidthM * _comboTex.height / _comboTex.width;
+
+        // The briefing room's game type, and the Revival mission picked (null outside one), as one string.
+        private static string GameMode()
+        {
+            string type = "?", revival = null;
+            try { type = Loader.GetMissionType().ToString(); } catch { }
+            try { revival = StbcRevival.Missions.RevivalBriefing.RoomSelection(); } catch { }
+            return type + "|" + (revival ?? "");
         }
 
         // ---- card construction ----
@@ -341,6 +390,8 @@ namespace Flight3D.RollPatch
                 new Vector3(0.5f, 0.5f, 0f),
                 new Vector3(-0.5f, 0.5f, 0f),
             };
+            // White vertex colours: UI/Default (the card's shader, see MakeCard) multiplies by them.
+            m.colors = new Color[] { Color.white, Color.white, Color.white, Color.white };
             m.uv = new Vector2[]
             {
                 new Vector2(0f, 0f),
@@ -372,7 +423,11 @@ namespace Flight3D.RollPatch
         {
             Shader sh = null;
             string shaderName = null;
-            try { sh = Shader.Find("Sprites/Default"); if (sh != null) shaderName = "Sprites/Default"; } catch { sh = null; }
+            // UI/Default first: its depth test can be switched off (unity_GUIZTestMode), so the card is drawn over the
+            // briefing table's ship hologram, whose saucer reached into the taller 2x2 card (1 Dec 2026).
+            bool onTop = false;
+            try { sh = Shader.Find("UI/Default"); if (sh != null) { shaderName = "UI/Default"; onTop = true; } } catch { sh = null; }
+            if (sh == null) { try { sh = Shader.Find("Sprites/Default"); if (sh != null) shaderName = "Sprites/Default"; } catch { sh = null; } }
             if (sh == null) { try { sh = Shader.Find("Unlit/Transparent"); if (sh != null) shaderName = "Unlit/Transparent"; } catch { sh = null; } }
             if (sh == null || tex == null) return null;
             // v0.2.214: log which shader the card actually uses,
@@ -381,7 +436,7 @@ namespace Flight3D.RollPatch
             if (!_cardShaderLogged)
             {
                 _cardShaderLogged = true;
-                RollPatch.LogLine("BRIEFING CARDS: card material shader=" + shaderName + ", texture=" + tex.name + " " + tex.width + "x" + tex.height + ", renderQueue=3000, double-sided quad.");
+                RollPatch.LogLine("BRIEFING CARDS: card material shader=" + shaderName + ", texture=" + tex.name + " " + tex.width + "x" + tex.height + ", " + (onTop ? "drawn over everything (queue 4000, no depth test)" : "renderQueue=3000") + ", double-sided quad.");
             }
             GameObject go = new GameObject(name);
             go.hideFlags = HideFlags.DontSave;
@@ -394,7 +449,8 @@ namespace Flight3D.RollPatch
             mat.hideFlags = HideFlags.DontSave;
             try { mat.mainTexture = tex; } catch { }
             try { if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white); } catch { }
-            try { mat.renderQueue = 3000; } catch { }
+            try { mat.renderQueue = onTop ? 4000 : 3000; } catch { }
+            if (onTop) try { mat.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always); } catch { }
             try { mr.material = mat; } catch { }
             go.transform.localScale = new Vector3(CardWidthM, CardHeightM, 1f);
             return go;
@@ -407,22 +463,22 @@ namespace Flight3D.RollPatch
             if (!EnsureTextures()) return;
             Mesh quad = MakeQuadMesh();
             int seat = _sets.Count;
-            GameObject helmGO = MakeCard("Flight3D_BriefingCard_Helm_S" + seat, _helmTex, quad);
-            GameObject tacGO = MakeCard("Flight3D_BriefingCard_Tactical_S" + seat, _tacTex, quad);
-            if (helmGO == null || tacGO == null)
+            // One card: the 2 x 2 tutorial (it rides in the helm slot; there's no second card).
+            GameObject helmGO = MakeCard("Flight3D_BriefingCard_S" + seat, _comboTex, quad);
+            GameObject tacGO = null;
+            if (helmGO == null)
             {
-                if (helmGO != null) UnityEngine.Object.Destroy(helmGO);
-                if (tacGO != null) UnityEngine.Object.Destroy(tacGO);
                 RollPatch.LogLine("BRIEFING CARDS: card build failed (no shader); seat " + seat + " has no cards.");
                 return;
             }
+            helmGO.transform.localScale = new Vector3(ComboWidthM, ComboHeightM, 1f);
             CardSet set = new CardSet();
             set.console = console;
             set.helm = helmGO;
             set.tactical = tacGO;
             set.seatIndex = seat;
             _sets[console] = set;
-            RollPatch.LogLine("BRIEFING CARDS: seat " + seat + " cards built (helm + tactical, " + CardWidthM.ToString("F2") + "x" + CardHeightM.ToString("F2") + " m).");
+            RollPatch.LogLine("BRIEFING CARDS: seat " + seat + " card built (2x2 tutorial, " + ComboWidthM.ToString("F2") + "x" + ComboHeightM.ToString("F2") + " m).");
             RepositionAll();
         }
 
@@ -795,10 +851,23 @@ namespace Flight3D.RollPatch
             // recorded in the config ([Flight3D] TutorialSeen) the moment
             // the cards go up, so later briefing rooms show nothing.
             if (!f3d) _tutorialThisTime = false;
-            else if (!_tutorialThisTime && (atSeat || nearSeat) && !TutorialSeen())
+            else if (!_tutorialThisTime && !_tutorialEnded && (atSeat || nearSeat) && !TutorialSeen())
             {
                 _tutorialThisTime = true;
+                _tutorialShownAt = Time.realtimeSinceStartup;
+                _tutorialMode = GameMode();
                 MarkTutorialSeen();
+            }
+            if (_tutorialThisTime)
+            {
+                bool timeUp = Time.realtimeSinceStartup - _tutorialShownAt > TutorialSeconds;
+                string mode = GameMode();
+                if (timeUp || mode != _tutorialMode)
+                {
+                    _tutorialThisTime = false;
+                    _tutorialEnded = true;
+                    RollPatch.LogLine("BRIEFING CARDS: tutorial put away (" + (timeUp ? TutorialSeconds.ToString("F0") + " s up" : "game type changed: " + _tutorialMode + " -> " + mode) + ").");
+                }
             }
             bool both = f3d && _tutorialThisTime && (atSeat || nearSeat);
             bool showHelm = both;
@@ -807,7 +876,8 @@ namespace Flight3D.RollPatch
             {
                 if (_cardYSet && set.helm != null)
                 {
-                    float wantY = _cardY + (both ? CardHeightM + BothGapM : 0f);
+                    // Its bottom edge where a strip's was (the strip's centre sat _cardY, half a strip above the lip).
+                    float wantY = _cardY - CardHeightM / 2f + ComboHeightM / 2f;
                     Vector3 hp = set.helm.transform.position;
                     if (Mathf.Abs(hp.y - wantY) > 0.0005f) { hp.y = wantY; set.helm.transform.position = hp; }
                 }

@@ -338,6 +338,7 @@ namespace Flight3D.RollPatch
             copy.transform.localPosition += new Vector3(0f, RadioCentreOffsetPx, 0f);
             RollPatch.LogLine("3D MOVEMENT: toggle nudged " + RadioCentreOffsetPx.ToString("F2")
                 + " to centre the radio in the box (box top/bottom unchanged).");
+            CentreBetweenShipNameAndOpen(console, copy, space, shipRect, openRect);
             FitHitAreas(copy);
             RefreshHandPoses(copy);
 
@@ -827,6 +828,29 @@ namespace Flight3D.RollPatch
         // ---- measurement helpers ------------------------------------------
 
         // A transform's rect in another transform's space, via world corners.
+        // The toggle and its box, centred in the gap between Revival's SHIP NAME button and OPEN TO PUBLIC, measured
+        // rather than shifted by a fixed amount: the fixed shifts were tuned while the toggle was placed before SHIP NAME
+        // existed, and once it was placed after (so it sees the finished layout) they carried it onto SHIP NAME.
+        private static void CentreBetweenShipNameAndOpen(ConsoleBriefingRoom console, GameObject toggleGO, Transform space, Rect shipRect, Rect openRect)
+        {
+            try
+            {
+                if (shipRect.height <= 0f || openRect.height <= 0f || shipRect.yMin <= openRect.yMax) return;
+                if (!boxes.TryGetValue(console, out var parts) || parts == null || parts.Length == 0 || parts[0] == null) return;
+                var frame = RectInSpace(parts[0].transform, space);
+                if (frame.height <= 0f) return;
+                float gap = shipRect.yMin - openRect.yMax;
+                float delta = (shipRect.yMin + openRect.yMax) / 2f - frame.center.y;
+                var move = space.TransformVector(new Vector3(0f, delta, 0f));
+                toggleGO.transform.position += move;
+                foreach (var part in parts) if (part != null) part.transform.position += move;
+                RollPatch.LogLine("3D MOVEMENT: toggle and box moved " + delta.ToString("F1") + " to centre between SHIP NAME (bottom "
+                    + shipRect.yMin.ToString("F1") + ") and OPEN TO PUBLIC (top " + openRect.yMax.ToString("F1") + "): gap "
+                    + gap.ToString("F1") + ", box " + frame.height.ToString("F1") + (frame.height > gap ? " (taller than the gap: they touch)" : "") + ".");
+            }
+            catch (Exception e) { RollPatch.LogLine("3D MOVEMENT: centring between SHIP NAME and OPEN TO PUBLIC: " + e.Message); }
+        }
+
         private static Rect RectInSpace(Transform t, Transform space)
         {
             var rt = t as RectTransform;
