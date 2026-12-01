@@ -94,6 +94,12 @@ namespace Flight3D.RollPatch
 
         // The cards are up for this stretch of 3D MOVEMENT being on (the one time they show).
         private static bool _tutorialThisTime;
+        // The 2x2 tutorial goes after TutorialSeconds, or as soon as the game type (or the Revival mission) changes:
+        // whoever is reading has had their minute, or the crew has moved on to choosing a mission.
+        private const float TutorialSeconds = 60f;
+        private static float _tutorialShownAt;
+        private static string _tutorialMode;
+        private static bool _tutorialEnded;
 
         private static bool TutorialSeen()
         {
@@ -362,6 +368,15 @@ namespace Flight3D.RollPatch
 
         private static float ComboHeightM => _comboTex == null ? CardHeightM : ComboWidthM * _comboTex.height / _comboTex.width;
 
+        // The briefing room's game type, and the Revival mission picked (null outside one), as one string.
+        private static string GameMode()
+        {
+            string type = "?", revival = null;
+            try { type = Loader.GetMissionType().ToString(); } catch { }
+            try { revival = StbcRevival.Missions.RevivalBriefing.RoomSelection(); } catch { }
+            return type + "|" + (revival ?? "");
+        }
+
         // ---- card construction ----
         private static Mesh MakeQuadMesh()
         {
@@ -375,6 +390,8 @@ namespace Flight3D.RollPatch
                 new Vector3(0.5f, 0.5f, 0f),
                 new Vector3(-0.5f, 0.5f, 0f),
             };
+            // White vertex colours: UI/Default (the card's shader, see MakeCard) multiplies by them.
+            m.colors = new Color[] { Color.white, Color.white, Color.white, Color.white };
             m.uv = new Vector2[]
             {
                 new Vector2(0f, 0f),
@@ -406,7 +423,11 @@ namespace Flight3D.RollPatch
         {
             Shader sh = null;
             string shaderName = null;
-            try { sh = Shader.Find("Sprites/Default"); if (sh != null) shaderName = "Sprites/Default"; } catch { sh = null; }
+            // UI/Default first: its depth test can be switched off (unity_GUIZTestMode), so the card is drawn over the
+            // briefing table's ship hologram, whose saucer reached into the taller 2x2 card (1 Dec 2026).
+            bool onTop = false;
+            try { sh = Shader.Find("UI/Default"); if (sh != null) { shaderName = "UI/Default"; onTop = true; } } catch { sh = null; }
+            if (sh == null) { try { sh = Shader.Find("Sprites/Default"); if (sh != null) shaderName = "Sprites/Default"; } catch { sh = null; } }
             if (sh == null) { try { sh = Shader.Find("Unlit/Transparent"); if (sh != null) shaderName = "Unlit/Transparent"; } catch { sh = null; } }
             if (sh == null || tex == null) return null;
             // v0.2.214: log which shader the card actually uses,
@@ -415,7 +436,7 @@ namespace Flight3D.RollPatch
             if (!_cardShaderLogged)
             {
                 _cardShaderLogged = true;
-                RollPatch.LogLine("BRIEFING CARDS: card material shader=" + shaderName + ", texture=" + tex.name + " " + tex.width + "x" + tex.height + ", renderQueue=3000, double-sided quad.");
+                RollPatch.LogLine("BRIEFING CARDS: card material shader=" + shaderName + ", texture=" + tex.name + " " + tex.width + "x" + tex.height + ", " + (onTop ? "drawn over everything (queue 4000, no depth test)" : "renderQueue=3000") + ", double-sided quad.");
             }
             GameObject go = new GameObject(name);
             go.hideFlags = HideFlags.DontSave;
@@ -428,7 +449,8 @@ namespace Flight3D.RollPatch
             mat.hideFlags = HideFlags.DontSave;
             try { mat.mainTexture = tex; } catch { }
             try { if (mat.HasProperty("_Color")) mat.SetColor("_Color", Color.white); } catch { }
-            try { mat.renderQueue = 3000; } catch { }
+            try { mat.renderQueue = onTop ? 4000 : 3000; } catch { }
+            if (onTop) try { mat.SetInt("unity_GUIZTestMode", (int)UnityEngine.Rendering.CompareFunction.Always); } catch { }
             try { mr.material = mat; } catch { }
             go.transform.localScale = new Vector3(CardWidthM, CardHeightM, 1f);
             return go;
@@ -829,10 +851,23 @@ namespace Flight3D.RollPatch
             // recorded in the config ([Flight3D] TutorialSeen) the moment
             // the cards go up, so later briefing rooms show nothing.
             if (!f3d) _tutorialThisTime = false;
-            else if (!_tutorialThisTime && (atSeat || nearSeat) && !TutorialSeen())
+            else if (!_tutorialThisTime && !_tutorialEnded && (atSeat || nearSeat) && !TutorialSeen())
             {
                 _tutorialThisTime = true;
+                _tutorialShownAt = Time.realtimeSinceStartup;
+                _tutorialMode = GameMode();
                 MarkTutorialSeen();
+            }
+            if (_tutorialThisTime)
+            {
+                bool timeUp = Time.realtimeSinceStartup - _tutorialShownAt > TutorialSeconds;
+                string mode = GameMode();
+                if (timeUp || mode != _tutorialMode)
+                {
+                    _tutorialThisTime = false;
+                    _tutorialEnded = true;
+                    RollPatch.LogLine("BRIEFING CARDS: tutorial put away (" + (timeUp ? TutorialSeconds.ToString("F0") + " s up" : "game type changed: " + _tutorialMode + " -> " + mode) + ").");
+                }
             }
             bool both = f3d && _tutorialThisTime && (atSeat || nearSeat);
             bool showHelm = both;
