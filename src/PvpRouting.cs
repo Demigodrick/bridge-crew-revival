@@ -182,11 +182,14 @@ namespace StbcRevival
                 return false;
             }
             // The host's only (the relay is its room property); a crew member's are dropped where the other ship receives them.
-            if (!Routing || Context == null || Context != Mine
+            // A line from code that belongs to no ship (the captain's spoken or menu order being carried out, the
+            // bridge) is the host's own ship's too: left as it was, it went to everyone, and the other crew heard the
+            // host's crew bots answer their captain.
+            if (!Routing || (Context != null && Context != Mine)
                 || !(Patches.PhotonNetworkType?.GetMethod("get_isMasterClient", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)?.Invoke(null, null) is true)) return true;
             if (!PvpRelay.PlayHere(__0, __1, __2)) return true;
-            PvpRelay.Voice(Context, __0, __1, __2);
-            PvpRouteDiag.Count($"voice line {__0} to your ship {Context} only");
+            PvpRelay.Voice(Mine, __0, __1, __2);
+            PvpRouteDiag.Count($"voice line {__0} to your ship {Mine} only{(Context == null ? " (no ship's code)" : "")}");
             return false;
         }
 
