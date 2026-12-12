@@ -104,6 +104,7 @@ namespace StbcRevival
         internal static ConfigEntry<bool> SteamLoose;
         internal static ConfigEntry<bool> MemoryRootsLog;
         internal static ConfigEntry<string> VoiceMicrophone;
+        internal static ConfigEntry<bool> KeepEditedFiles;
         internal static ConfigEntry<string> BlockedPlayers;
         internal static ConfigEntry<string> VoiceVolumes;
         internal static ConfigEntry<bool> ExcelsiorTest;
@@ -276,6 +277,10 @@ namespace StbcRevival
             StbcRevival.Galaxy.GalaxyCatalogue.MigrateOldKey(Config, PictureKey);
             // The second sector (Jagged Sword) is part of the mod: always on. This replaces [Galaxy] Region, which some
             // players had emptied (off); it's no longer read.
+            KeepEditedFiles = Config.Bind("Debug", "KeepEditedFiles", false,
+                "Development only: at launch the updater leaves the galaxy file (BepInEx/galaxies) and the science console's "
+                + "positions (BepInEx/bridges/science) as they are when they differ from this version's, for editing them with "
+                + "the designers. Off (the default): they're put back to this version's at launch.");
             GalaxyRegionName = Config.Bind("Debug", "GalaxyRegion", "",
                 "Testing only: another galaxy file in BepInEx/galaxies, by name, as the second sector beyond the Trench, instead "
                 + "of jagged-sword (the one the mod comes with). Empty: jagged-sword.");

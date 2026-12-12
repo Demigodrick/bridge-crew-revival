@@ -208,6 +208,7 @@ namespace StbcRevival.Galaxy
 
         internal static void Update()
         {
+            GalaxyShare.Hook(); // the host answers crewmates' requests from it
             if (Time.unscaledTime < nextUpdate) return;
             nextUpdate = Time.unscaledTime + 1f;
             var photon = Patches.PhotonNetworkType;

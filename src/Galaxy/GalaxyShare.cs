@@ -57,9 +57,21 @@ namespace StbcRevival.Galaxy
         /// <summary>Called by GalaxyRoom.Update (about once a second): a crewmate whose file isn't the host's asks for it.</summary>
         /// <param name="hostHash">The room's GH: the host's file hash ("" when it has none).</param>
         /// <param name="fileHash">This PC's own file's hash ("" for none).</param>
+        /// <summary>
+        /// Listening for requests and answers, from the first frame on every PC: the host answers from this. (It was hooked
+        /// from Update, which runs on crewmates only, so a host that hadn't been a crewmate yet that session never heard a
+        /// request: the crewmate kept its own file, and the host turned the sector off for the whole crew.)
+        /// </summary>
+        internal static void Hook()
+        {
+            if (hooked) return;
+            hooked = true;
+            NDIOGIGMPBH.OnEventCall += OnEvent;
+        }
+
         internal static void Update(string hostHash, string fileHash)
         {
-            if (!hooked) { hooked = true; NDIOGIGMPBH.OnEventCall += OnEvent; }
+            Hook();
             if (!InRoom || IsHost || string.IsNullOrEmpty(hostHash) || hostHash == fileHash)
             {
                 Forget();
