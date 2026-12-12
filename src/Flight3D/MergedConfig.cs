@@ -27,6 +27,7 @@ namespace StbcRevival
         internal static ConfigEntry<bool> EnemyBehaviorEnabled;
         internal static ConfigEntry<bool> Flight3DPerfLog;
         internal static ConfigEntry<bool> Flight3DTutorialSeen;
+        internal static ConfigEntry<bool> Flight3DVerboseLog;
 
         internal static void BindAndMigrate(ConfigFile config)
         {
@@ -52,6 +53,8 @@ namespace StbcRevival
             Flight3DPerfLog = config.Bind("Flight3D", "PerfLog", false,
                 "A development setting. While 3D MOVEMENT is on, time the 3D code's steps and write a \"perf:\" line to BepInEx/roll-patch.log every 10 seconds (milliseconds per frame for each step).");
 
+            Flight3DVerboseLog = config.Bind("Flight3D", "VerboseLog", false,
+                "A development setting. Write every line of the 3D movement, phaser cone and enemy AI code to BepInEx/roll-patch.log, phaser-cone.log and enemy-ai.log (tens of thousands of lines in a large battle). Off: only what the mode is doing, warnings and errors.");
             Flight3DTutorialSeen = config.Bind("Flight3D", "TutorialSeen", false,
                 "The 3D MOVEMENT instruction cards (helm and tactical) show in the briefing room the first time 3D MOVEMENT is switched on, and this is then set to true. Set it back to false to see them again.");
 
