@@ -36,7 +36,17 @@ public class Twins3DTests
     {
         var b = Twins3D.BallFor(1200, 20, 100);
         Assert.Equal(300, b.Count);
-        Assert.InRange(b.Radius, 401.61, 401.71);
+        // As dense would be cbrt(3·3·1200²·20/4) ≈ 401.7; half the disc's radius is the floor.
+        Assert.Equal(600, b.Radius, 9);
+    }
+
+    [Fact]
+    public void Ball_VeryThinDisc_NoSmallerThanHalf()
+    {
+        // ColumnFieldGenerator_1800x400: 1800 across, about 1 high; a ball as dense would be about 190, a clump.
+        var b = Twins3D.BallFor(1800, 1, 100);
+        Assert.Equal(900, b.Radius, 9);
+        Assert.Equal(300, b.Count);
     }
 
     [Fact]

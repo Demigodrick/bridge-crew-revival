@@ -86,6 +86,7 @@ rebuild, the building blocks need 3D versions: a field you can fly over, under a
   - The spike reads each field's real `_fieldHeight` (prefabs may not use the default 20) and checks how small the
     shrunk balls come out. If ×3 costs nothing visible, the cap may go up (builder's call), which lets twins grow back
     toward full size.
+  - Never smaller than half the disc's radius (added after review: the near-flat column field would otherwise shrink from 18 km to 2 km).
   - The designer shows the twin's shrunk radius, so its rings and spread are right.
 - **Near-ship physics rocks:** if the spike shows them stuck in a flat band, set the twin's `_halfVerticalDisplacement`
   to its radius.

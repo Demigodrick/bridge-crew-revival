@@ -77,13 +77,12 @@ namespace StbcRevival.Galaxy
                 var t = Traverse.Create(copy.GetComponent(fieldType));
                 float radius = (float)t.Field("_fieldRadius").GetValue(), height = (float)t.Field("_fieldHeight").GetValue();
                 int count = (int)t.Field("_asteroidCount").GetValue();
-                float shift = (float)t.Field("_halfVerticalDisplacement").GetValue();
                 var ball = Twins3D.BallFor(radius, height, count);
                 t.Field("_isSpherical").SetValue(true);
                 t.Field("_fieldRadius").SetValue((float)ball.Radius);
                 t.Field("_asteroidCount").SetValue(ball.Count);
-                // The near-ship physics rocks' height band: a ball's runs its whole height.
-                t.Field("_halfVerticalDisplacement").SetValue(Math.Max(shift, (float)ball.Radius));
+                // _halfVerticalDisplacement stays: the near-ship physics rocks' band is measured from the ship, not the
+                // field, so it already follows the ship through the ball (and rocks far from the ship are culled).
                 Plugin.Log.LogInfo(P + $"3D twin '{twinName}' built: field r {radius:0.#}→{ball.Radius:0.#} (disc {height:0.#} high), rocks {count}→{ball.Count}");
             }
             else

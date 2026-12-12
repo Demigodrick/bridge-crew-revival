@@ -49,7 +49,7 @@ namespace StbcRevival.Galaxy
         /// <summary>
         /// A disc field (radius, height and rock count, in the game's units) as a ball as dense as the disc: a full-size
         /// ball needs k = 4R/(3h) times the rocks; it gets min(k, Cap) times, in a ball of that many times the disc's
-        /// volume (the full radius when k ≤ Cap, smaller otherwise).
+        /// volume (the full radius when k ≤ Cap, smaller otherwise, but never under half the disc's radius).
         /// </summary>
         public static Ball BallFor(double radius, double height, int count)
         {
@@ -58,7 +58,8 @@ namespace StbcRevival.Galaxy
             double m = r > 0 ? Math.Min(4 * r / (3 * h), Cap) : 1;
             return new Ball
             {
-                Radius = Math.Pow(3 * m * r * r * h / 4, 1.0 / 3),
+                // Never smaller than half the disc's radius: a near-flat field (a line of columns) would shrink to a clump.
+                Radius = Math.Max(Math.Pow(3 * m * r * r * h / 4, 1.0 / 3), r / 2),
                 Count = Math.Max(1, (int)Math.Round(n * m, MidpointRounding.AwayFromZero)),
             };
         }
