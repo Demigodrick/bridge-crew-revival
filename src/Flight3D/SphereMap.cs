@@ -5591,17 +5591,29 @@ namespace Flight3D.RollPatch
             return tex;
         }
 
+        // A shader by name, with one that isn't in the game's build remembered: asked once and logged once, not on every
+        // material made (Legacy Shaders/Transparent/Diffuse isn't in the build; it was looked up and logged 2,536 times
+        // in a 45-minute report, Dec 2026, before Sprites/Default was taken each time).
+        private static readonly HashSet<string> missingShaders = new HashSet<string>();
+        private static Shader FindShaderOnce(string cand, string forName)
+        {
+            if (missingShaders.Contains(cand)) return null;
+            Shader found = null;
+            try { found = Shader.Find(cand); } catch { found = null; }
+            if (found == null)
+            {
+                missingShaders.Add(cand);
+                RollPatch.LogLine("sphere map: shader '" + cand + "' NOT in build (Shader.Find returned null; first asked for '" + forName + "'); not asked for again.");
+            }
+            return found;
+        }
+
         private static Material MakeHoloMaterial(string name, Color color, Color emission, int renderQueue, string[] candidates)
         {
             foreach (string cand in candidates)
             {
-                Shader found = null;
-                try { found = Shader.Find(cand); } catch { found = null; }
-                if (found == null)
-                {
-                    RollPatch.LogLine("sphere map: shader '" + cand + "' NOT in build (Shader.Find returned null) for '" + name + "'.");
-                    continue;
-                }
+                Shader found = FindShaderOnce(cand, name);
+                if (found == null) continue;
                 Material m = new Material(found);
                 m.name = name;
                 m.hideFlags = HideFlags.DontSave;
@@ -5737,13 +5749,8 @@ namespace Flight3D.RollPatch
             if (linesTex == null) return null;
             foreach (string cand in HoloShaderCandidates)
             {
-                Shader found = null;
-                try { found = Shader.Find(cand); } catch { found = null; }
-                if (found == null)
-                {
-                    RollPatch.LogLine("sphere map: shader '" + cand + "' NOT in build (Shader.Find returned null) for '" + name + "'.");
-                    continue;
-                }
+                Shader found = FindShaderOnce(cand, name);
+                if (found == null) continue;
                 Material m = new Material(found);
                 m.name = name;
                 m.hideFlags = HideFlags.DontSave;
@@ -9859,7 +9866,7 @@ namespace Flight3D.RollPatch
             try
             {
                 if (canvasRect == null || templateLabel == null) return false;
-                GameObject clone = UnityEngine.Object.Instantiate(templateLabel) as GameObject;
+                GameObject clone = CloneBeside(templateLabel);
                 if (clone == null) return false;
                 clone.name = name;
                 clone.transform.SetParent(canvasRect.transform, false);
@@ -12501,7 +12508,7 @@ namespace Flight3D.RollPatch
                     float ly = -(row * (btnH + BarsGapG) + btnH * 0.5f);
                     float cx = gridLeft + col * (btnW + BarsGapG) + btnW * 0.5f;
                     float cy = gridTop - row * (btnH + BarsGapG) - btnH * 0.5f;
-                    GameObject clone = UnityEngine.Object.Instantiate(template);
+                    GameObject clone = CloneBeside(template);
                     if (clone == null) continue;
                     clone.name = "Flight3D_GridButton_" + idx.ToString("D2");
                     clone.transform.SetParent(containerRt.transform, false);
@@ -13115,7 +13122,7 @@ namespace Flight3D.RollPatch
                     return false;
                 }
                 float scale = gridW / 140.8f;
-                GameObject container = UnityEngine.Object.Instantiate(_gridContainerGo);
+                GameObject container = CloneBeside(_gridContainerGo);
                 if (container == null)
                 {
                     RollPatch.LogLine("sphere map: grid (tactical): container clone failed; retry in 1 s.");
@@ -20066,7 +20073,7 @@ namespace Flight3D.RollPatch
                 string[] glyphs = new string[] { "‹", "›" };
                 for (int i = 0; i < 2; i++)
                 {
-                    GameObject clone = UnityEngine.Object.Instantiate(template);
+                    GameObject clone = CloneBeside(template);
                     if (clone == null)
                     {
                         RollPatch.LogLine("sphere map: detail: arrows: clone " + i + " failed.");
@@ -22537,7 +22544,7 @@ private static bool TacDetailBuildArrows(RectTransform canvasRect)
                 string[] glyphs = new string[] { "‹", "›" };
                 for (int i = 0; i < 2; i++)
                 {
-                    GameObject clone = UnityEngine.Object.Instantiate(template);
+                    GameObject clone = CloneBeside(template);
                     if (clone == null)
                     {
                         RollPatch.LogLine("sphere map: detail (tactical): arrows: clone " + i + " failed.");
@@ -25565,13 +25572,23 @@ private static void TacDetailOfferHands()
         // deactivates it); the Button + HandInteraction are out
         // params. Returns false when the template or the Button
         // cannot be built.
+        // A copy of one of the game's UI objects, made under the original's own parent (the callers then move it where it
+        // goes). Made without a parent, a button's HandInteraction woke with no parent rect for its AutoBox trigger and
+        // threw in its first BatchUpdate (OnEnable) on every copy (UpdateAutoBoxCorners, 97 times in a 45-minute report,
+        // Dec 2026); beside its original it wakes exactly as the game's own does, with the same trigger.
+        internal static GameObject CloneBeside(GameObject original)
+        {
+            if (original == null) return null;
+            return UnityEngine.Object.Instantiate(original, original.transform.parent, false) as GameObject;
+        }
+
         private static bool Tac176CloneButton(GameObject template, Transform parent, string name, out GameObject clone, out Button btn, out HandInteraction hand, out GameObject labelGo)
         {
             clone = null; btn = null; hand = null; labelGo = null;
             try
             {
                 if (template == null || parent == null) return false;
-                GameObject c = UnityEngine.Object.Instantiate(template);
+                GameObject c = CloneBeside(template);
                 if (c == null) return false;
                 c.name = name;
                 c.transform.SetParent(parent, false);
@@ -26727,7 +26744,7 @@ private static void TacDetailOfferHands()
                                 string tlHow = "";
                                 if (BarsFindTemplateLabel(out tl, out tlHow) && tl != null)
                                 {
-                                    GameObject cg = UnityEngine.Object.Instantiate(tl);
+                                    GameObject cg = CloneBeside(tl);
                                     cg.name = "Flight3D_TacScanCount";
                                     cg.transform.SetParent(r.go.transform, false);
                                     RectTransform crt = cg.transform as RectTransform;
@@ -28188,7 +28205,7 @@ private static void TacDetailOfferHands()
                 return null;
             }
             GameObject go = null;
-            try { go = UnityEngine.Object.Instantiate(tpl); } catch { go = null; }
+            try { go = CloneBeside(tpl); } catch { go = null; }
             if (go == null)
             {
                 RollPatch.LogLine("map rotate: " + tag + " clone FAILED.");
