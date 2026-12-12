@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The starter Doorstop loads before BepInEx (doorstop_config.ini's target_assembly): it puts right what would stop
+       BepInEx starting, then starts BepInEx's own preloader. Plain .NET 3.5, no references beyond mscorlib. -->
+  <PropertyGroup>
+    <TargetFramework>net35</TargetFramework>
+    <AssemblyName>StbcRevival.Doorstop</AssemblyName>
+    <RootNamespace>Doorstop</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net35" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

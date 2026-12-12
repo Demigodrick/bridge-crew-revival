@@ -230,6 +230,19 @@ install_quest_controls() { # game choice(yes/no/"")
   return 0
 }
 
+install_starter() { # game from: Revival's starter (core/ in the zip; older releases don't have it), which BepInEx's
+  # loader (Doorstop) runs first: it gives the game's old Mono a working time zone when Proton's can't be read (a zone
+  # Wine can't name made BepInEx stop before it started), then starts BepInEx as before. Only pointed at once it's there.
+  [ -f "$2/core/StbcRevival.Doorstop.dll" ] || return 0
+  local ini="$1/doorstop_config.ini"
+  [ -f "$ini" ] || return 0
+  mkdir -p "$1/BepInEx/core"
+  cp "$2/core/StbcRevival.Doorstop.dll" "$1/BepInEx/core/" || { warn "Couldn't install Revival's starter."; return 0; }
+  # The value only, keeping the line's own ending (CRLF or LF).
+  sed -i 's/^\(target_assembly *= *\).*\(\r\)$/\1BepInEx\\core\\StbcRevival.Doorstop.dll\2/; t; s/^\(target_assembly *= *\).*$/\1BepInEx\\core\\StbcRevival.Doorstop.dll/' "$ini"
+  grep -q '^target_assembly *= *BepInEx\\core\\StbcRevival.Doorstop.dll' "$ini" || warn "Couldn't point the mod loader at Revival's starter (in $ini)."
+}
+
 install_designer() { # game from: the bridge designer (designer/ in the zip; older releases don't have it), for those
   # who want it: just the program, in BepInEx/bridges beside the layouts it saves. It finds the game from where it is.
   [ -f "$2/designer/bridge-designer" ] || return 0
@@ -497,7 +510,7 @@ main() {
     done
     rm -f "$game/BepInEx/native/rnnoise.dll" "$game/BepInEx/native/speexdsp.dll"
     rmdir "$game/BepInEx/native" 2>/dev/null || true
-    rm -f "$game/BepInEx/bridges/bridge-designer"
+    rm -f "$game/BepInEx/bridges/bridge-designer" "$game/BepInEx/core/StbcRevival.Doorstop.dll"
     # SteamVR's own controller layout back, if the Quest buttons had it use the mod's.
     if [ "$(set_quest_binding "$game/BepInEx/vr/quest-binding.json" off 2>/dev/null)" = steamvr-running ]; then
       warn "SteamVR is running: quit it and run the uninstaller again to give SteamVR its own Quest layout back."
@@ -601,6 +614,7 @@ main() {
     if [ -d "$plugins/../$d" ]; then mkdir -p "$game/BepInEx/$d" && cp -r "$plugins/../$d/." "$game/BepInEx/$d/"; fi
   done
   install_designer "$game" "$plugins/.."
+  install_starter "$game" "$plugins/.."
   ok "Bridge Crew Revival${version:+ $version} installed"
   if [ -n "$beta" ]; then
     set_pvp_test "$game" "$beta"
