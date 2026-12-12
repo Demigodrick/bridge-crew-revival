@@ -338,7 +338,11 @@ namespace StbcRevival
             {
                 var local = Local(kv.Key);
                 if (!File.Exists(local)) { todo.Add(kv); continue; }
-                if (!checkChanged) continue;
+                // Changed ones on an update; the small files the crew must agree on (the second sector's galaxy file and
+                // the science console's positions) at every launch too, so an old or edited copy is put right without an
+                // update. [Debug] KeepEditedFiles leaves them be, for editing them with the designers.
+                bool small = SmallAsset(kv.Key) && !(Plugin.KeepEditedFiles?.Value ?? false);
+                if (!checkChanged && !small) continue;
                 string have = null; bool done = false;
                 var thread = new System.Threading.Thread(() =>
                 {
@@ -384,6 +388,11 @@ namespace StbcRevival
             }
             if (checkChanged && allDone) MarkSynced(version);
         }
+
+        // The galaxy file (galaxies/<name>.json) and the science console's positions (bridges/science/<name>.json): a
+        // few hundred KB at most, hashed at every launch.
+        private static bool SmallAsset(string path) =>
+            path.StartsWith("galaxies/", StringComparison.Ordinal) || path.StartsWith("bridges/science/", StringComparison.Ordinal);
 
         private static string Local(string path) =>
             Array.IndexOf(NativeFiles, path) >= 0 ? NativePath(path) : path == Designer ? DesignerPath : LocalPath(path);
