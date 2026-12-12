@@ -1463,6 +1463,8 @@ namespace Flight3D.RollPatch
         private class MarkerState
         {
             public float modelRetryAt;
+            public bool farDot;
+            public GameObject farDotGo;
             public bool anomalyFresnelDone;
             public Vector3 anomalyFresnelCamDone;
             public float anomalyFresnelOpacityDone;
@@ -1723,26 +1725,47 @@ namespace Flight3D.RollPatch
         private static float _seatCheckAt;
         private static int _seat; // 0 neither, 1 helm, 2 tactical
 
+        // The map you cannot see is not run (2 Dec 2026). Sitting at the
+        // helm with nobody (or a crew bot) at tactical, the tactical map
+        // is PAUSED: its sphere is hidden, its panels are taken down and
+        // the console shows the game's own flat map, exactly as with the
+        // toggle off, and it costs nothing. The same the other way round.
+        // With a human at the other station it stays up (you can look
+        // across at it) at the reduced rate above; from any other seat
+        // (captain, engineer, the spectator views) both stay up.
+        private static bool _pauseHelm, _pauseTac;
+
+        private static void SeatCheck()
+        {
+            if (Time.unscaledTime < _seatCheckAt) return;
+            _seatCheckAt = Time.unscaledTime + 0.5f;
+            int seat = 0;
+            bool humanAtHelm = false, humanAtTac = false;
+            try
+            {
+                NovaPlayerInfo who;
+                var helm = Bridge.AGAFPEFMEGB;
+                var tac = Bridge.KHFJCHHMFHN;
+                if (helm != null && helm.IsValidForHotKeyInput(out who)) seat = 1;
+                else if (tac != null && tac.IsValidForHotKeyInput(out who)) seat = 2;
+                var hp = helm != null ? helm.FKKJLMLCKJI : null;
+                var tp = tac != null ? tac.FKKJLMLCKJI : null;
+                humanAtHelm = hp != null && !hp.AOMGCCGDJJC;
+                humanAtTac = tp != null && !tp.AOMGCCGDJJC;
+            }
+            catch { seat = 0; humanAtHelm = true; humanAtTac = true; }
+            _seat = seat;
+            bool pauseHelm = seat == 2 && !humanAtHelm;
+            bool pauseTac = seat == 1 && !humanAtTac;
+            if (pauseHelm != _pauseHelm) { _pauseHelm = pauseHelm; RollPatch.LogLine("sphere map: " + (pauseHelm ? "paused" : "resumed") + " - helm map (you are at tactical, " + (humanAtHelm ? "a player" : "nobody") + " at the helm)."); }
+            if (pauseTac != _pauseTac) { _pauseTac = pauseTac; RollPatch.LogLine("sphere map: " + (pauseTac ? "paused" : "resumed") + " - tactical map (you are at the helm, " + (humanAtTac ? "a player" : "nobody") + " at tactical)."); }
+        }
+
         private static void MarkerPacing()
         {
             float dt = Time.deltaTime;
             _markerDtHelm += dt;
             _markerDtTac += dt;
-            if (Time.unscaledTime >= _seatCheckAt)
-            {
-                _seatCheckAt = Time.unscaledTime + 0.5f;
-                int seat = 0;
-                try
-                {
-                    NovaPlayerInfo who;
-                    var helm = Bridge.AGAFPEFMEGB;
-                    var tac = Bridge.KHFJCHHMFHN;
-                    if (helm != null && helm.IsValidForHotKeyInput(out who)) seat = 1;
-                    else if (tac != null && tac.IsValidForHotKeyInput(out who)) seat = 2;
-                }
-                catch { seat = 0; }
-                _seat = seat;
-            }
             int f = Time.frameCount;
             if (_seat == 1) { _markerRunHelm = true; _markerRunTac = f % OtherMapEveryNFrames == 0; }
             else if (_seat == 2) { _markerRunTac = true; _markerRunHelm = f % OtherMapEveryNFrames == 0; }
@@ -1771,7 +1794,8 @@ namespace Flight3D.RollPatch
                 // (before first creation) means "assume local", the
                 // same fallback as ReadFlatMode.
                 bool inLocal = (_helmNavMap == null) || ReadFlatMode(_helmNavMap);
-                bool wantVisible = Flight3D.Enabled && inLocal;
+                SeatCheck();
+                bool wantVisible = Flight3D.Enabled && inLocal && !_pauseHelm;
                 if (_root != null && _root.activeSelf != wantVisible)
                 {
                     _root.SetActive(wantVisible);
@@ -1782,7 +1806,7 @@ namespace Flight3D.RollPatch
                 // follows the same visibility rule as the helm
                 // root — LOCAL + toggle ON = visible.
                 bool tacInLocal = (_tacNavMap == null) || ReadFlatMode(_tacNavMap);
-                bool tacWantVisible = Flight3D.Enabled && tacInLocal;
+                bool tacWantVisible = Flight3D.Enabled && tacInLocal && !_pauseTac;
                 if (_tacRoot != null && _tacRoot.activeSelf != tacWantVisible)
                 {
                     _tacRoot.SetActive(tacWantVisible);
@@ -1976,7 +2000,7 @@ namespace Flight3D.RollPatch
                     // the white-cyan fallback.
                     UpdateCentreShipColour();
                 }
-                else if (Flight3D.Enabled)
+                else if (Flight3D.Enabled && !_pauseHelm)
                 {
                     // Only with the toggle ON: this is a whole-scene scan
                     // for the helm's map and then the sphere's full build
@@ -1994,7 +2018,7 @@ namespace Flight3D.RollPatch
                     SyncTacFlatMapVisibility(true);
                     UpdateMarkerColours(_tacMarkers, true);
                 }
-                else if (Flight3D.Enabled)
+                else if (Flight3D.Enabled && !_pauseTac)
                 {
                     TryCreateTac();
                 }
@@ -2062,12 +2086,12 @@ namespace Flight3D.RollPatch
                     // appear over the arrows.
                     if (_detailArrowRayDiagRuns < 2) _detailArrowRayDiagPending = true;
                     if (!flat && _flatMapHidden) RestoreFlatMap(true, "impulse/warp mode");
-                    else if (flat && Flight3D.Enabled && !_flatMapHidden) HideFlatMap();
+                    else if (flat && Flight3D.Enabled && !_pauseHelm && !_flatMapHidden) HideFlatMap();
                 }
                 _flatLastInFlatMode = flat;
-                if (!Flight3D.Enabled)
+                if (!Flight3D.Enabled || _pauseHelm)
                 {
-                    if (_flatMapHidden) RestoreFlatMap(true, "toggle OFF");
+                    if (_flatMapHidden) RestoreFlatMap(true, Flight3D.Enabled ? "helm map paused" : "toggle OFF");
                     return;
                 }
                 if (!flat)
@@ -7428,6 +7452,62 @@ namespace Flight3D.RollPatch
         // shared: both pools track the same bodies, so a cap /
         // fallback / rotation failure is the same fact for both.
         // The pool counts are per-station.
+        // Distant allies as dots (2 Dec 2026). In a large battle most of
+        // what 3D MOVEMENT still costs is drawing every ship's model, drop
+        // line and plane dot on two maps. With FarAllyMinMarkers or more
+        // contacts on a map, an ALLIED ship further than FarAllyDistM is
+        // drawn as one small dot in the allies' colour (one material shared
+        // by all of them) and nothing else. Never an objective, an anomaly,
+        // an enemy, a neutral, or the ship either station has selected;
+        // closer than 85 % of the distance it is a full model again.
+        private const int FarAllyMinMarkers = 24;
+        private const float FarAllyDistM = 6000f;
+        private const float FarAllyDotDiameter = 0.008f;
+        private static int _activeMarkersHelm, _activeMarkersTac;
+        private static Material _farAllyMat;
+
+        private static void ApplyFarAlly(MarkerState ms, object body, int activeCount)
+        {
+            try
+            {
+                if (ms == null || ms.go == null || ms.visualGo == null) return;
+                bool want = ms.modelBuilt && ms.category == 1 && !ms.isObjective && !ms.isAnomaly
+                    && activeCount >= FarAllyMinMarkers
+                    && ms.distM > (ms.farDot ? FarAllyDistM * 0.85f : FarAllyDistM)
+                    && !object.ReferenceEquals(body, _selHelmBody) && !object.ReferenceEquals(body, _selTacBody);
+                if (want && ms.farDotGo == null)
+                {
+                    if (_farAllyMat == null)
+                    {
+                        if (ms.mat == null) return;
+                        _farAllyMat = new Material(ms.mat);
+                        _farAllyMat.name = "Flight3D_FarAlly_Mat";
+                        _farAllyMat.hideFlags = HideFlags.DontSave;
+                    }
+                    Mesh mesh = GetMarkerSphereMesh();
+                    if (mesh == null) return;
+                    GameObject dot = new GameObject("FarDot");
+                    dot.transform.SetParent(ms.go.transform, false);
+                    dot.transform.localPosition = Vector3.zero;
+                    dot.transform.localRotation = Quaternion.identity;
+                    dot.transform.localScale = new Vector3(FarAllyDotDiameter, FarAllyDotDiameter, FarAllyDotDiameter);
+                    dot.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    MeshRenderer r = dot.AddComponent<MeshRenderer>();
+                    r.sharedMaterial = _farAllyMat;
+                    try { r.lightmapIndex = -1; } catch { }
+                    dot.SetActive(false);
+                    ms.farDotGo = dot;
+                }
+                if (want == ms.farDot) return;
+                ms.farDot = want;
+                if (ms.farDotGo != null) ms.farDotGo.SetActive(want);
+                ms.visualGo.SetActive(!want);
+                if (ms.dropLine != null) ms.dropLine.enabled = !want;
+                if (ms.dotGo != null) ms.dotGo.SetActive(!want);
+            }
+            catch { }
+        }
+
         private static void UpdateMarkersFor(bool tactical)
         {
             try
@@ -7763,6 +7843,7 @@ namespace Flight3D.RollPatch
                     // placeholder: the line + dot fade with their
                     // entity even before the model builds.
                     if (__t != 0) profSize += System.Diagnostics.Stopwatch.GetTimestamp() - __t;
+                    ApplyFarAlly(ms, body, tactical ? _activeMarkersTac : _activeMarkersHelm);
                     __t = Prof.Start();
                     ApplyDistanceOpacity(ms);
                     if (__t != 0) profOpacity += System.Diagnostics.Stopwatch.GetTimestamp() - __t;
@@ -7835,6 +7916,7 @@ namespace Flight3D.RollPatch
                 // instead of silently dropping records.
                 int activeCount = 0;
                 foreach (MarkerState ms in markers.Values) if (ms.active) activeCount++;
+                if (tactical) _activeMarkersTac = activeCount; else _activeMarkersHelm = activeCount;
                 if (activeCount != logCount)
                 {
                     logCount = activeCount;

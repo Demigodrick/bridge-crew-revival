@@ -243,6 +243,9 @@ namespace EnemyAI
         // samples, no event lines.
         internal static bool DiagActive()
         {
+            // The diag only writes log lines (a SAMPLE per ship per second,
+            // TARGET, PATTERN...): nothing to gather unless they are wanted.
+            if (!MergedLog.Verbose) return false;
             if (!EnemyAIRoomGate.IsHostOrSolo())
             {
                 if (!HostOnlyWarned)
