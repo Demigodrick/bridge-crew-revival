@@ -638,7 +638,12 @@ namespace StbcRevival.Galaxy
             {
                 if (prefabs.TryGetValue(name, out var body)) return body;
                 LoadAll();
-                return prefabs.TryGetValue(name, out body) ? body : null;
+                if (prefabs.TryGetValue(name, out body)) return body;
+                // A 3D twin ("<prefab> 3D"): built from its 2D original the first time it's named.
+                if (!Twins3D.IsTwinName(name, out var original)) return null;
+                body = GalaxyTwins.Get(name, PrefabOrNull(original));
+                if (body != null) prefabs[name] = body;
+                return body;
             }
 
             internal Sprite Sprite(string name) => name != null && sprites.TryGetValue(name, out var s) ? s : null;
