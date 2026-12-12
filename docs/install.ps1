@@ -75,6 +75,25 @@ function Find-Game {
     return $null
 }
 
+# Revival's starter (core\ in the zip; older releases don't have it), which BepInEx's loader (Doorstop) runs first: it
+# gives the game's old Mono a working time zone when Windows' (or Proton's) can't be read, then starts BepInEx as
+# before. Doorstop is only pointed at it once it's in place.
+function Install-Starter([string]$GameDir, [string]$From) {
+    $dll = Join-Path $From "core\StbcRevival.Doorstop.dll"
+    $ini = Join-Path $GameDir "doorstop_config.ini"
+    if (-not (Test-Path -LiteralPath $dll) -or -not (Test-Path -LiteralPath $ini)) { return }
+    $core = Join-Path $GameDir "BepInEx\core"
+    New-Item -ItemType Directory -Force -Path $core | Out-Null
+    try { Copy-Item -LiteralPath $dll -Destination $core -Force -ErrorAction Stop }
+    catch { Warn "Couldn't install Revival's starter."; return }
+    Unblock-File -LiteralPath (Join-Path $core "StbcRevival.Doorstop.dll") -ErrorAction SilentlyContinue
+    $lines = foreach ($line in Get-Content -LiteralPath $ini) {
+        if ($line -match '^target_assembly\s*=') { 'target_assembly=BepInEx\core\StbcRevival.Doorstop.dll' } else { $line }
+    }
+    Set-Content -LiteralPath $ini -Value $lines -Encoding ASCII
+    if (-not (Select-String -LiteralPath $ini -Pattern '^target_assembly=BepInEx\\core\\StbcRevival\.Doorstop\.dll' -Quiet)) { Warn "Couldn't point the mod loader at Revival's starter (in $ini)." }
+}
+
 # The bridge designer (designer\ in the zip; older releases don't have it), for those who want it: just the program,
 # in BepInEx\bridges beside the layouts it saves. Nothing else is set up; it finds the game from where it is.
 function Install-Designer([string]$GameDir, [string]$From) {
@@ -442,6 +461,7 @@ function Install-BridgeCrewRevival([string]$GameDir, [bool]$Uninstall, [string]$
         foreach ($name in "StbcRevival.dll", "StbcRevival.pdb", "StbcCore.dll", "StbcCore.pdb") {
             Remove-Item -LiteralPath (Join-Path $plugins $name) -ErrorAction SilentlyContinue
         }
+        Remove-Item -LiteralPath (Join-Path $GameDir "BepInEx\core\StbcRevival.Doorstop.dll") -ErrorAction SilentlyContinue
         $native = Join-Path $GameDir "BepInEx\native"
         foreach ($name in "rnnoise.dll", "speexdsp.dll") { Remove-Item -LiteralPath (Join-Path $native $name) -ErrorAction SilentlyContinue }
         Remove-Item -LiteralPath (Join-Path $GameDir "BepInEx\bridges\Bridge Designer.exe") -ErrorAction SilentlyContinue
@@ -562,6 +582,7 @@ function Install-BridgeCrewRevival([string]$GameDir, [bool]$Uninstall, [string]$
             }
         }
         Install-Designer $GameDir (Split-Path -Parent $source)
+        Install-Starter $GameDir (Split-Path -Parent $source)
         Install-Vosk $GameDir $tmp
         Install-VoiceLanguage $GameDir $tmp $Voice
         Install-QuestControls $GameDir $Quest

@@ -436,6 +436,7 @@ namespace StbcRevival
             ShuttleControls.Install();
 
             Log.LogInfo($"{Name} {Version} loaded. Photon mode: {Mode.Value}, skip Uplay: {SkipUplay.Value}");
+            Safely("starter note", StarterNote);
         }
 
         private void Start()
@@ -516,6 +517,17 @@ namespace StbcRevival
         }
 
         private readonly System.Collections.Generic.HashSet<string> failedOnce = new System.Collections.Generic.HashSet<string>();
+
+        // Revival's starter (StbcRevival.Doorstop.dll, run by Doorstop before BepInEx): whether it's what started BepInEx,
+        // and what it did about the time zone (null: it worked as it was).
+        private static void StarterNote()
+        {
+            var starter = System.Linq.Enumerable.FirstOrDefault(AppDomain.CurrentDomain.GetAssemblies(), a => a.GetName().Name == "StbcRevival.Doorstop");
+            if (starter == null) { Log.LogInfo("Starter: not in use (Doorstop starts BepInEx directly; run the installer to add it)"); return; }
+            var note = starter.GetType("Doorstop.Entrypoint")?.GetField("TimeZoneNote")?.GetValue(null) as string;
+            if (note == null) Log.LogInfo("Starter: in use; the time zone needed nothing");
+            else Log.LogWarning("Starter: " + note);
+        }
 
         private void Safely(string what, System.Action action)
         {

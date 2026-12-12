@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the mod and pack the release zip: dist/BridgeCrewRevival-<version>.zip
 #   install.sh / install.cmd / install.ps1, LICENSE.txt + NOTICE.txt, plugins/StbcRevival.dll + StbcCore.dll, native/rnnoise.dll + speexdsp.dll, README.txt,
+#   core/StbcRevival.Doorstop.dll (Revival's starter, run before BepInEx; the installers put it in BepInEx/core),
 #   designer/ (the bridge designer, an optional program of its own for Windows and Linux; the installers put it in BepInEx/bridges)
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -46,6 +47,11 @@ for d in ships bridges vr; do [ -d "$root/assets/$d" ] && mkdir -p "$out/$d" && 
 mkdir -p "$out/galaxies" && cp "$root/assets/galaxies/jagged-sword.json" "$out/galaxies/"
 # The bridge designer: one program each for Windows and Linux with .NET inside (nothing to install first), trimmed
 # to what it uses.
+# Revival's starter: Doorstop runs it before BepInEx (it gives the game's old Mono a working time zone when Proton's
+# can't be read, then starts BepInEx); the installers put it in BepInEx/core and point doorstop_config.ini at it.
+dotnet build "$root/doorstop" -c Release --nologo -v quiet
+mkdir -p "$out/core"
+cp "$root/doorstop/bin/Release/net35/StbcRevival.Doorstop.dll" "$out/core/"
 mkdir -p "$out/designer"
 for rid in win-x64 linux-x64; do
   dotnet publish "$root/tools/bridge-designer" -c Release -r "$rid" --self-contained --nologo -v quiet \
