@@ -259,9 +259,17 @@ namespace StbcRevival
             bool onBridge = manager != null && manager.GetCurrentGamePhase() == typeof(GamePhase_Bridge);
             if (onBridge == wasOnBridge) return;
             wasOnBridge = onBridge;
-            if (onBridge) return;
+            if (onBridge) { if (leavingHold) LetGoAfterLeaving(); return; }
             VoiceCommands.ForgetMaps(); // any mission, not only PvP
-            if (hiddenAvatars.Count > 0) ShowAllAvatars();
+            // The other ship's players stay hidden while the bridge is still on screen: shown here, at the moment the
+            // match ended, they appeared in your crew's seats for the last seconds before the lobby loaded (the losing
+            // crew "beamed" onto the winner's bridge). They're let go once the lobby has loaded (HoldWhileLeaving).
+            if (hiddenAvatars.Count > 0)
+            {
+                leavingHold = true;
+                leavingSawLoad = false;
+                leavingUntil = Time.unscaledTime + 20f;
+            }
             Bound = null;
             boundInfo = null;
             shipOf.Clear();
@@ -276,6 +284,32 @@ namespace StbcRevival
             seatOf.Clear();
             toldShowing.Clear();
             Plugin.Log.LogInfo("PvP: off the bridge; its ships, consoles and crews let go");
+        }
+
+        private static bool leavingHold, leavingSawLoad;
+        private static float leavingUntil;
+
+        // After leaving the bridge: the bodies hidden there are held hidden (as they are, HoldHidden) until the next
+        // level has loaded, when they've gone with the bridge; 20 seconds at most.
+        private static void HoldWhileLeaving()
+        {
+            if (!leavingHold) return;
+            bool loading = GameState.Loading();
+            if (loading) leavingSawLoad = true;
+            if ((leavingSawLoad && !loading) || Time.unscaledTime > leavingUntil) LetGoAfterLeaving();
+        }
+
+        // Whatever of them is still there is switched back on (a body the game kept for the lobby), and the rest forgotten.
+        private static void LetGoAfterLeaving()
+        {
+            leavingHold = false;
+            foreach (var renderer in heldRenderers) if (renderer != null) renderer.enabled = true;
+            foreach (var canvas in heldCanvases) if (canvas != null) canvas.enabled = true;
+            foreach (var held in heldColliders.Values)
+                foreach (var collider in held) if (collider != null) collider.enabled = true;
+            hiddenAvatars.Clear();
+            heldColliders.Clear();
+            StopHolding();
         }
 
         // Its crew logic off (OnDisable drops its event listeners and its updates).
@@ -298,8 +332,10 @@ namespace StbcRevival
             PvpRouteDiag.Update();
             PvpRebind.Update();
             ForgetBridgeOnLeaving();
+            HoldWhileLeaving();
             if (!Active)
             {
+                if (leavingHold) LetGoAfterLeaving();
                 if (others.Count > 0 || exploded.Count > 0)
                 {
                     others.Clear();
@@ -536,7 +572,7 @@ namespace StbcRevival
                         i++;
                     }
                 }
-                if (!same || i != heldPawns.Count || Time.frameCount % 30 == 0)
+                if (!leavingHold && (!same || i != heldPawns.Count || Time.frameCount % 30 == 0)) // leaving: the bridge's bodies, as they were
                 {
                     heldPawns.Clear();
                     heldRenderers.Clear();
