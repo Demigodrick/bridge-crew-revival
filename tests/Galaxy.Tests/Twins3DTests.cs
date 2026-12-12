@@ -83,3 +83,17 @@ public class Twins3DTests
         Assert.Equal(-32.69333445932716, a[0].Y, 9);
     }
 }
+
+public class Twins3DClusterNameTests
+{
+    [Theory]
+    [InlineData("AsteroidCluster Thin", true)]
+    [InlineData("AsteroidClusterColumns", true)]
+    [InlineData("VerteronCluster Thin", true)]
+    [InlineData("Debris - SpaceStation 03", true)]
+    [InlineData("TothPrimaryStar_NoLight", false)]
+    [InlineData("Ship - Freighter A", false)]
+    [InlineData("PlanetChunks", false)]
+    [InlineData("Prop - SubspaceRelayStation", false)]
+    public void ClusterName_RocksAndDebrisOnly(string name, bool cluster) => Assert.Equal(cluster, Twins3D.MayBeCluster(name));
+}

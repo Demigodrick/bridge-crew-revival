@@ -63,6 +63,20 @@ namespace StbcRevival.Galaxy
             };
         }
 
+        private static readonly string[] clusterParts = { "Asteroid", "Debris", "Verteron" };
+
+        /// <summary>
+        /// Only rock and debris prefabs can be clusters: stars, ships and stations have flat child objects too (lights,
+        /// parts) but aren't pieces to spread. By name, so the mod and the designer decide it the same way.
+        /// </summary>
+        public static bool MayBeCluster(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            foreach (var part in clusterParts)
+                if (name.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
         /// <summary>A cluster is flat when its pieces' height is under a quarter of their reach sideways.</summary>
         public static bool IsFlat(double horizontal, double vertical) => horizontal > 0 && vertical < 0.25 * horizontal;
 

@@ -55,7 +55,7 @@ namespace StbcRevival.Galaxy
                 foreach (Transform child in original.transform)
                     pieces.Add(new double[] { child.localPosition.x, child.localPosition.y, child.localPosition.z });
                 var spread = Twins3D.SpreadOf(pieces);
-                if (pieces.Count < 2 || !Twins3D.IsFlat(spread.Horizontal, spread.Vertical))
+                if (!Twins3D.MayBeCluster(original.name) || pieces.Count < 2 || !Twins3D.IsFlat(spread.Horizontal, spread.Vertical))
                 {
                     why = $"not a field, nor a flat cluster ({pieces.Count} pieces, {spread.Horizontal:0.#} wide, {spread.Vertical:0.#} high)";
                     return null;
