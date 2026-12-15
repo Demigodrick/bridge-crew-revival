@@ -419,6 +419,18 @@ namespace Flight3D.RollPatch
         // once velocity follows the nose — so the patch integrates its
         // own state with the original law and constants.
         internal static float ElevSpringVy;            // m/s along local up, integrated state
+        // Sideways movement (15 Dec 2026): the 3D MOVE UP / DOWN spring's
+        // twin along the ship's own right. Keys only ([Flight3D]
+        // StrafeLeftKey / StrafeRightKey, Q / E): hold to slide sideways
+        // with no turn, let go and it eases to a stop. Same force and
+        // damping as up / down, so the same top speed and feel; no height
+        // limits apply to it. + is to the ship's right.
+        internal static float LocalStrafe;             // -1..1, this machine's strafe keys
+        internal static float NetworkStrafe;           // -1..1, from a remote helm
+        internal static DateTime NetworkStrafeSeen = DateTime.MinValue;
+        internal static float StrafeSpringVx;          // m/s along local right, integrated state
+        private static float _lastNetworkStrafeLogged = float.NaN;
+        private static bool _strafeLogged;
         internal static float ElevSpringForce = 0.01f; // PosSpringForce, read off the engine; fallback
         internal static float ElevSpringDamp = 1f;     // PosSpringDamp, read off the engine; fallback
         internal static bool ElevSpringConstantsKnown;
@@ -1106,6 +1118,21 @@ namespace Flight3D.RollPatch
                 ? (HelmJoystick.ElevationInput != 0f ? HelmJoystick.ElevationInput : keyElev)
                 : 0f;
 
+            // Sideways: the two strafe keys, at the helm with the toggle on.
+            float keyStrafe = 0f;
+            if (Flight3D.Enabled && helm)
+            {
+                bool sl = StrafeKeyHeld(MergedConfig.StrafeLeftKey), sr = StrafeKeyHeld(MergedConfig.StrafeRightKey);
+                if (sl != sr) keyStrafe = sr ? 1f : -1f;
+                if (keyStrafe != 0f && !_strafeLogged)
+                {
+                    _strafeLogged = true;
+                    WriteLog("3D MOVEMENT: strafe " + (sr ? "right" : "left") + " key held - sideways movement active (keys: "
+                        + MergedConfig.StrafeLeftKey.Value + " / " + MergedConfig.StrafeRightKey.Value + ").");
+                }
+            }
+            LocalStrafe = keyStrafe;
+
             // v0.2.37: mid-mission joiner fix — sync Enabled from the room
             // prop in-mission, not just in the briefing room. A player
             // joining after launch never runs BriefingToggle, so without
@@ -1536,6 +1563,57 @@ namespace Flight3D.RollPatch
         // BatchFixedUpdate prefix (controlling client, toggle ON).
         // Warp/impulse zeroes the state, mirroring the original
         // zeroing velocity there.
+        private static bool StrafeKeyHeld(BepInEx.Configuration.ConfigEntry<KeyCode> key)
+        {
+            try { return key != null && key.Value != KeyCode.None && Input.GetKey(key.Value); }
+            catch { return false; }
+        }
+
+        internal static float EffectiveStrafe()
+        {
+            if (!Flight3D.Enabled) return 0f;
+            if (LocalStrafe != 0f) return LocalStrafe;
+            if ((DateTime.UtcNow - NetworkStrafeSeen).TotalSeconds <= NetworkRollTimeoutSec) return NetworkStrafe;
+            return 0f;
+        }
+
+        internal static float LocalStrafeForNetwork()
+        {
+            if (!Flight3D.Enabled) return 0f;
+            if (PlayerCraft == null || !InMission()) return 0f;
+            if (!IsHelmLocal()) return 0f;
+            if (IsWarpingOrImpulsing(PlayerCraft)) return 0f;
+            return LocalStrafe;
+        }
+
+        internal static void SetNetworkStrafe(float strafe)
+        {
+            NetworkStrafe = Mathf.Clamp(strafe, -1f, 1f);
+            NetworkStrafeSeen = DateTime.UtcNow;
+            if (float.IsNaN(_lastNetworkStrafeLogged) || Mathf.Abs(strafe - _lastNetworkStrafeLogged) > 0.01f)
+            {
+                _lastNetworkStrafeLogged = strafe;
+                WriteLog("network strafe received: " + strafe.ToString("F2"));
+            }
+        }
+
+        // The up / down spring's shape (IntegrateElevSpring) without its
+        // headroom limits: speed heads for force * (input * half height)
+        // / damping, and decays to rest when the keys are let go.
+        internal static void IntegrateStrafeSpring()
+        {
+            try
+            {
+                if (RollPatch.CapturedWarping) { StrafeSpringVx = 0f; return; }
+                float factor = EffectiveStrafe();
+                float vx = StrafeSpringVx;
+                if (factor == 0f && Mathf.Abs(vx) < 0.003f) { StrafeSpringVx = 0f; return; }
+                float accel = ElevSpringForce * (factor * ElevHalfRange) - ElevSpringDamp * vx;
+                StrafeSpringVx = vx + accel * Time.fixedDeltaTime;
+            }
+            catch { StrafeSpringVx = 0f; }
+        }
+
         internal static void IntegrateElevSpring()
         {
             try
@@ -1968,6 +2046,7 @@ namespace Flight3D.RollPatch
             {
                 RollPatch.SetEngineElevationFactor(__instance, 0f);
                 RollPatch.IntegrateElevSpring();
+                RollPatch.IntegrateStrafeSpring();
             }
             // v0.2.36: the along-nose speed + the horizontal projection the
             // original is about to recompute, for the velocity-follows-nose
@@ -2093,6 +2172,7 @@ namespace Flight3D.RollPatch
                         // elevation like the spring did.
                         Vector3 newVel = rb.transform.forward * sCorr;
                         newVel += rb.transform.up * RollPatch.ElevSpringVy;
+                        newVel += rb.transform.right * RollPatch.StrafeSpringVx;
                         rb.velocity = newVel;
                     }
                 }
@@ -3205,6 +3285,9 @@ namespace Flight3D.RollPatch
                 // by length on old readers.
                 float elev = own ? RollPatch.LocalElevationForNetwork() : 0f;
                 __0.WriteFloat(elev);
+                // Sideways: a fourth float, after elevation, same rule.
+                float strafe = own ? RollPatch.LocalStrafeForNetwork() : 0f;
+                __0.WriteFloat(strafe);
             }
             catch (Exception e)
             {
@@ -3268,6 +3351,13 @@ namespace Flight3D.RollPatch
                 if (end - pos < 4) return;            // old format: no elevation float
                 float elev = 0f;
                 if (__0.ReadFloat(ref elev) && own) RollPatch.SetNetworkElevation(elev);
+                // Sideways float follows the elevation float. Same length
+                // guard: a sender without it leaves < 4 bytes.
+                pos = __0.LLPAKGEPJJP;
+                if (end <= pos) return;
+                if (end - pos < 4) return;
+                float strafe = 0f;
+                if (__0.ReadFloat(ref strafe) && own) RollPatch.SetNetworkStrafe(strafe);
             }
             catch (Exception e)
             {

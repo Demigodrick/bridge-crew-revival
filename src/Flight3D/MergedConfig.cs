@@ -27,6 +27,8 @@ namespace StbcRevival
         internal static ConfigEntry<bool> EnemyBehaviorEnabled;
         internal static ConfigEntry<bool> Flight3DPerfLog;
         internal static ConfigEntry<bool> Flight3DTutorialSeen;
+        internal static ConfigEntry<UnityEngine.KeyCode> StrafeLeftKey;
+        internal static ConfigEntry<UnityEngine.KeyCode> StrafeRightKey;
         internal static ConfigEntry<bool> Flight3DVerboseLog;
 
         internal static void BindAndMigrate(ConfigFile config)
@@ -55,6 +57,10 @@ namespace StbcRevival
 
             Flight3DVerboseLog = config.Bind("Flight3D", "VerboseLog", false,
                 "A development setting. Write every line of the 3D movement, phaser cone and enemy AI code to BepInEx/roll-patch.log, phaser-cone.log and enemy-ai.log (tens of thousands of lines in a large battle). Off: only what the mode is doing, warnings and errors.");
+            StrafeLeftKey = config.Bind("Flight3D", "StrafeLeftKey", UnityEngine.KeyCode.Q,
+                "3D MOVEMENT, at the helm: slide the ship sideways to its left while held (no turn). A Unity key name, such as Q, Keypad7 or Comma; None for no key.");
+            StrafeRightKey = config.Bind("Flight3D", "StrafeRightKey", UnityEngine.KeyCode.E,
+                "3D MOVEMENT, at the helm: slide the ship sideways to its right while held (no turn). A Unity key name, such as E, Keypad9 or Period; None for no key.");
             Flight3DTutorialSeen = config.Bind("Flight3D", "TutorialSeen", false,
                 "The 3D MOVEMENT instruction cards (helm and tactical) show in the briefing room the first time 3D MOVEMENT is switched on, and this is then set to true. Set it back to false to see them again.");
 
