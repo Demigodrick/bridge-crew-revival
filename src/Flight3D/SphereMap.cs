@@ -1755,8 +1755,22 @@ namespace Flight3D.RollPatch
             }
             catch { seat = 0; humanAtHelm = true; humanAtTac = true; }
             _seat = seat;
-            bool pauseHelm = seat == 2 && !humanAtHelm;
-            bool pauseTac = seat == 1 && !humanAtTac;
+            // Only when you are the one player aboard (16 Dec 2026). A
+            // paused map is taken down, and bringing it back rebuilds it:
+            // up to a second's freeze. With a crewmate who sat at and left
+            // tactical, a host at the helm froze like that ten times in 41
+            // minutes. Alone, the only seat changes are your own; with
+            // anyone else in the room both maps stay up (the other at the
+            // reduced rate), as before the pause existed.
+            bool alone = true;
+            try
+            {
+                var room = NDIOGIGMPBH.BHEKCKGOOKJ;
+                alone = room == null || room.FEHCBDKDHMI <= 1;
+            }
+            catch { alone = false; }
+            bool pauseHelm = alone && seat == 2 && !humanAtHelm;
+            bool pauseTac = alone && seat == 1 && !humanAtTac;
             if (pauseHelm != _pauseHelm) { _pauseHelm = pauseHelm; RollPatch.LogLine("sphere map: " + (pauseHelm ? "paused" : "resumed") + " - helm map (you are at tactical, " + (humanAtHelm ? "a player" : "nobody") + " at the helm)."); }
             if (pauseTac != _pauseTac) { _pauseTac = pauseTac; RollPatch.LogLine("sphere map: " + (pauseTac ? "paused" : "resumed") + " - tactical map (you are at the helm, " + (humanAtTac ? "a player" : "nobody") + " at tactical)."); }
         }
