@@ -91,6 +91,10 @@ namespace StbcRevival
 
         private static bool IsProblem(string line)
         {
+            // "0 failed" is a count, not a failure: the flat map's sweep
+            // reports one every 10 s, and it went to the BepInEx log as a
+            // warning 243 times in a 41-minute report (16 Dec 2026).
+            if (line.IndexOf(" 0 failed", StringComparison.Ordinal) >= 0) line = line.Replace(" 0 failed", "");
             return line.IndexOf("ERROR", StringComparison.Ordinal) >= 0 || line.IndexOf("failed", StringComparison.Ordinal) >= 0
                 || line.IndexOf("FAILED", StringComparison.Ordinal) >= 0 || line.IndexOf("FAILURE", StringComparison.Ordinal) >= 0;
         }
