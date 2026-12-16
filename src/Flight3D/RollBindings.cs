@@ -167,6 +167,8 @@ namespace Flight3D.RollPatch
         internal static bool Page3Added;
         private static bool _fallbackWarned;
         private static UI.KeybindUI _cachedUI;
+        // Every keybind menu seen so far (destroyed ones are dropped as they are found).
+        private static readonly List<UI.KeybindUI> _knownUIs = new List<UI.KeybindUI>();
         private static KeybindButton _leftRow;
         private static KeybindButton _rightRow;
         private static KeybindButton _upRow;
@@ -419,6 +421,7 @@ namespace Flight3D.RollPatch
                 foreach (var c in uis)
                 {
                     var ui = c as UI.KeybindUI;
+                    if (ui != null && !_knownUIs.Contains(ui)) _knownUIs.Add(ui);
                     if (ui != null && !_rowsAddedUIIds.Contains(ui.GetInstanceID())) return false;
                 }
                 return true;
@@ -429,6 +432,7 @@ namespace Flight3D.RollPatch
         internal static bool EnsureRollRows(UI.KeybindUI ui)
         {
             if (ui == null) return false;
+            if (!_knownUIs.Contains(ui)) _knownUIs.Add(ui);
             // v0.2.14: per-instance guard — a second live KeybindUI must
             // get its own rows, not be skipped by the first instance's flag.
             int uiId = ui.GetInstanceID();
@@ -1242,7 +1246,24 @@ namespace Flight3D.RollPatch
         {
             try
             {
-                if (_cachedUI == null) _cachedUI = UnityEngine.Object.FindObjectOfType<UI.KeybindUI>();
+                // From the menus already seen (each gets its rows through
+                // EnsureRollRows, and the 15 s backstop scan sees the rest),
+                // never a search of its own. This used to be
+                // FindObjectOfType<KeybindUI>() whenever the kept one was
+                // null, and FindObjectOfType only finds ACTIVE objects: with
+                // the pause menu closed it found nothing and was asked again
+                // on EVERY frame, a whole-scene search each time - 15 ms a
+                // frame in a 57-ship battle (the frame profiler, 16 Dec 2026:
+                // 19.4 ms in this tick, 4 ms of it the sphere map), with 3D
+                // MOVEMENT on or off, since 0.8.6.
+                if (_cachedUI != null && _cachedUI.gameObject.activeInHierarchy) return _cachedUI;
+                _cachedUI = null;
+                for (int i = _knownUIs.Count - 1; i >= 0; i--)
+                {
+                    var ui = _knownUIs[i];
+                    if (ui == null) { _knownUIs.RemoveAt(i); continue; }
+                    if (ui.gameObject.activeInHierarchy) _cachedUI = ui;
+                }
                 return _cachedUI;
             }
             catch { return null; }
