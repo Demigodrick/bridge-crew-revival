@@ -1734,6 +1734,14 @@ namespace Flight3D.RollPatch
         // across at it) at the reduced rate above; from any other seat
         // (captain, engineer, the spectator views) both stay up.
         private static bool _pauseHelm, _pauseTac;
+        // The station's map is paused but stays built: its sphere (root) is
+        // inactive, yet everything that asks "is this map up?" to decide
+        // whether to keep its panels and the flat map hidden still gets yes.
+        // Only while it would otherwise be showing (3D on, LOCAL map): in
+        // IMPULSE / WARP or with the toggle off it is taken down as before.
+        private static bool _helmHeld, _tacHeld;
+        private static bool HelmUp { get { return _root != null && (_root.activeSelf || _helmHeld); } }
+        private static bool TacUp { get { return _tacRoot != null && (_tacRoot.activeSelf || _tacHeld); } }
 
         private static void SeatCheck()
         {
@@ -1755,22 +1763,15 @@ namespace Flight3D.RollPatch
             }
             catch { seat = 0; humanAtHelm = true; humanAtTac = true; }
             _seat = seat;
-            // Only when you are the one player aboard (16 Dec 2026). A
-            // paused map is taken down, and bringing it back rebuilds it:
-            // up to a second's freeze. With a crewmate who sat at and left
-            // tactical, a host at the helm froze like that ten times in 41
-            // minutes. Alone, the only seat changes are your own; with
-            // anyone else in the room both maps stay up (the other at the
-            // reduced rate), as before the pause existed.
-            bool alone = true;
-            try
-            {
-                var room = NDIOGIGMPBH.BHEKCKGOOKJ;
-                alone = room == null || room.FEHCBDKDHMI <= 1;
-            }
-            catch { alone = false; }
-            bool pauseHelm = alone && seat == 2 && !humanAtHelm;
-            bool pauseTac = alone && seat == 1 && !humanAtTac;
+            // In crews too (16 Dec 2026, second pass). A paused map is no
+            // longer taken down: its sphere is hidden and its markers are not
+            // updated, but its panels stay built and live (HelmHeld / TacHeld
+            // below), so pausing and resuming is one SetActive and costs no
+            // rebuild. The freezes that had limited the pause to a lone player
+            // (a host at the helm, ten of 0.4-1.1 s in 41 minutes as a crewmate
+            // sat at and left tactical) came from that rebuild.
+            bool pauseHelm = seat == 2 && !humanAtHelm;
+            bool pauseTac = seat == 1 && !humanAtTac;
             if (pauseHelm != _pauseHelm) { _pauseHelm = pauseHelm; RollPatch.LogLine("sphere map: " + (pauseHelm ? "paused" : "resumed") + " - helm map (you are at tactical, " + (humanAtHelm ? "a player" : "nobody") + " at the helm)."); }
             if (pauseTac != _pauseTac) { _pauseTac = pauseTac; RollPatch.LogLine("sphere map: " + (pauseTac ? "paused" : "resumed") + " - tactical map (you are at the helm, " + (humanAtTac ? "a player" : "nobody") + " at tactical)."); }
         }
@@ -1810,6 +1811,7 @@ namespace Flight3D.RollPatch
                 bool inLocal = (_helmNavMap == null) || ReadFlatMode(_helmNavMap);
                 SeatCheck();
                 bool wantVisible = Flight3D.Enabled && inLocal && !_pauseHelm;
+                _helmHeld = _pauseHelm && Flight3D.Enabled && inLocal && _root != null;
                 if (_root != null && _root.activeSelf != wantVisible)
                 {
                     _root.SetActive(wantVisible);
@@ -1821,6 +1823,7 @@ namespace Flight3D.RollPatch
                 // root — LOCAL + toggle ON = visible.
                 bool tacInLocal = (_tacNavMap == null) || ReadFlatMode(_tacNavMap);
                 bool tacWantVisible = Flight3D.Enabled && tacInLocal && !_pauseTac;
+                _tacHeld = _pauseTac && Flight3D.Enabled && tacInLocal && _tacRoot != null;
                 if (_tacRoot != null && _tacRoot.activeSelf != tacWantVisible)
                 {
                     _tacRoot.SetActive(tacWantVisible);
@@ -2100,12 +2103,12 @@ namespace Flight3D.RollPatch
                     // appear over the arrows.
                     if (_detailArrowRayDiagRuns < 2) _detailArrowRayDiagPending = true;
                     if (!flat && _flatMapHidden) RestoreFlatMap(true, "impulse/warp mode");
-                    else if (flat && Flight3D.Enabled && !_pauseHelm && !_flatMapHidden) HideFlatMap();
+                    else if (flat && Flight3D.Enabled && !_flatMapHidden) HideFlatMap();
                 }
                 _flatLastInFlatMode = flat;
-                if (!Flight3D.Enabled || _pauseHelm)
+                if (!Flight3D.Enabled)
                 {
-                    if (_flatMapHidden) RestoreFlatMap(true, Flight3D.Enabled ? "helm map paused" : "toggle OFF");
+                    if (_flatMapHidden) RestoreFlatMap(true, "toggle OFF");
                     return;
                 }
                 if (!flat)
@@ -3131,7 +3134,7 @@ namespace Flight3D.RollPatch
                     _tacFlatLastInFlatMode = inLocal;
                     RollPatch.LogLine("tactical flat map: mode change -> " + (inLocal ? "LOCAL" : "IMPULSE/WARP") + " (tactical NavMap '" + tac.name + "'; raw " + FlatModeRawValues(tac) + "; derived flat=" + inLocal + ").");
                 }
-                bool inFlatMode = (_tacRoot != null) ? (inLocal && _tacRoot.activeSelf) : inLocal;
+                bool inFlatMode = (_tacRoot != null) ? (inLocal && TacUp) : inLocal;
                 if (inFlatMode && !_tacFlatMapHidden) HideTacFlatMap();
                 else if (!inFlatMode && _tacFlatMapHidden) RestoreTacFlatMap(false, inLocal ? "tactical sphere hidden" : "IMPULSE/WARP map");
                 else if (_tacFlatMapHidden)
@@ -6122,6 +6125,10 @@ namespace Flight3D.RollPatch
             catch { return null; }
         }
 
+        private static Vector3 _linesFresnelCam, _linesFresnelCamTac;
+        private static bool _linesFresnelDone, _linesFresnelDoneTac;
+        private static int _linesFresnelMesh, _linesFresnelMeshTac;
+
         private static void UpdateLinesFresnel(bool tactical)
         {
             GameObject linesGo = tactical ? _tacSphereLinesGo : _sphereLinesGo;
@@ -6146,6 +6153,20 @@ namespace Flight3D.RollPatch
                     if (tactical) _linesFresnelColorsTac = cols; else _linesFresnelColors = cols;
                 }
                 Vector3 camLocal = linesGo.transform.InverseTransformPoint(cam.transform.position);
+                // Nothing to redo while the view of the grid has barely moved
+                // (the ship is not turning and your head is still): this went
+                // over every vertex of both maps' grids on every frame.
+                {
+                    Vector3 was = tactical ? _linesFresnelCamTac : _linesFresnelCam;
+                    bool done = tactical ? _linesFresnelDoneTac : _linesFresnelDone;
+                    // A rebuilt map has a new mesh: shade it whatever the view.
+                    int meshId = linesMesh.GetInstanceID();
+                    if (meshId != (tactical ? _linesFresnelMeshTac : _linesFresnelMesh)) done = false;
+                    if (tactical) _linesFresnelMeshTac = meshId; else _linesFresnelMesh = meshId;
+                    if (done && (camLocal - was).sqrMagnitude <= camLocal.sqrMagnitude * 0.0001f) return;
+                    if (tactical) { _linesFresnelCamTac = camLocal; _linesFresnelDoneTac = true; }
+                    else { _linesFresnelCam = camLocal; _linesFresnelDone = true; }
+                }
                 float minF = 1f;
                 float maxF = 0f;
                 float maxDelta = 0f;
@@ -9739,7 +9760,7 @@ namespace Flight3D.RollPatch
         {
             try
             {
-                bool want = _root != null && _root.activeSelf && Flight3D.Enabled && _helmNavMap != null;
+                bool want = HelmUp && Flight3D.Enabled && _helmNavMap != null;
                 if (!want)
                 {
                     if (_barsBuilt) DestroyOwnShipBars("sphere down / toggle off");
@@ -12197,7 +12218,7 @@ namespace Flight3D.RollPatch
         {
             try
             {
-                bool want = _root != null && _root.activeSelf && Flight3D.Enabled && _helmNavMap != null;
+                bool want = HelmUp && Flight3D.Enabled && _helmNavMap != null;
                 if (!want)
                 {
                     if (_gridBuilt) DestroyGridButtons("sphere down / toggle off");
@@ -12242,7 +12263,7 @@ namespace Flight3D.RollPatch
         {
             try
             {
-                bool want = _tacRoot != null && _tacRoot.activeSelf && Flight3D.Enabled && _tacNavMap != null;
+                bool want = TacUp && Flight3D.Enabled && _tacNavMap != null;
                 if (!want)
                 {
                     if (_tacGridBuilt) DestroyTacGridButtons("tactical sphere down / toggle off");
@@ -18271,7 +18292,7 @@ namespace Flight3D.RollPatch
         {
             try
             {
-                bool want = _root != null && _root.activeSelf && Flight3D.Enabled && _helmNavMap != null && _gridBuilt && _gridContainerGo != null;
+                bool want = HelmUp && Flight3D.Enabled && _helmNavMap != null && _gridBuilt && _gridContainerGo != null;
                 if (!want)
                 {
                     if (_detailBuilt) DestroyDetailPanel("sphere down / toggle off / grid down");
@@ -21531,7 +21552,7 @@ private static void UpdateTacBars()
         {
             try
             {
-                bool want = _tacRoot != null && _tacRoot.activeSelf && Flight3D.Enabled && _tacNavMap != null;
+                bool want = TacUp && Flight3D.Enabled && _tacNavMap != null;
                 if (!want)
                 {
                     if (_tacBarsBuilt) DestroyTacBars("sphere down / toggle off");
@@ -21742,7 +21763,7 @@ private static void UpdateTacDetailPanel()
         {
             try
             {
-                bool want = _tacRoot != null && _tacRoot.activeSelf && Flight3D.Enabled && _tacNavMap != null && _tacGridBuilt && _tacGridContainerGo != null;
+                bool want = TacUp && Flight3D.Enabled && _tacNavMap != null && _tacGridBuilt && _tacGridContainerGo != null;
                 if (!want)
                 {
                     if (_tacDetailBuilt) DestroyTacDetailPanel("sphere down / toggle off / grid down");
@@ -28696,11 +28717,11 @@ private static void TacDetailOfferHands()
                 }
                 if (_mapRotHelmGo != null)
                 {
-                    try { _mapRotHelmGo.SetActive(_root != null && _root.activeSelf && Flight3D.Enabled); } catch { }
+                    try { _mapRotHelmGo.SetActive(HelmUp && Flight3D.Enabled); } catch { }
                 }
                 if (_mapRotTacGo != null)
                 {
-                    try { _mapRotTacGo.SetActive(_tacRoot != null && _tacRoot.activeSelf && Flight3D.Enabled); } catch { }
+                    try { _mapRotTacGo.SetActive(TacUp && Flight3D.Enabled); } catch { }
                 }
                 if (_mapRotHelmFlashUntil > 0f && now >= _mapRotHelmFlashUntil)
                 {
@@ -29465,7 +29486,7 @@ private static void TacDetailOfferHands()
         {
             try
             {
-                bool want = _tacRoot != null && _tacRoot.activeSelf && Flight3D.Enabled && _tacNavMap != null;
+                bool want = TacUp && Flight3D.Enabled && _tacNavMap != null;
                 if (!want)
                 {
                     if (_tacChopBuilt) TacChopRestore("tactical sphere down / toggle off");
@@ -32177,7 +32198,7 @@ private static void TacDetailOfferHands()
         {
             try
             {
-                bool want = _root != null && _root.activeSelf && Flight3D.Enabled && _helmNavMap != null;
+                bool want = HelmUp && Flight3D.Enabled && _helmNavMap != null;
                 if (!want)
                 {
                     if (_customPanelBuilt) DestroyCustomPanel("sphere down / toggle off");
