@@ -1588,6 +1588,7 @@ namespace Flight3D.RollPatch
 
         internal static void SetNetworkStrafe(float strafe)
         {
+            if (float.IsNaN(strafe) || float.IsInfinity(strafe)) return;
             NetworkStrafe = Mathf.Clamp(strafe, -1f, 1f);
             NetworkStrafeSeen = DateTime.UtcNow;
             if (float.IsNaN(_lastNetworkStrafeLogged) || Mathf.Abs(strafe - _lastNetworkStrafeLogged) > 0.01f)
@@ -1609,7 +1610,8 @@ namespace Flight3D.RollPatch
                 float vx = StrafeSpringVx;
                 if (factor == 0f && Mathf.Abs(vx) < 0.003f) { StrafeSpringVx = 0f; return; }
                 float accel = ElevSpringForce * (factor * ElevHalfRange) - ElevSpringDamp * vx;
-                StrafeSpringVx = vx + accel * Time.fixedDeltaTime;
+                float next = vx + accel * Time.fixedDeltaTime;
+                StrafeSpringVx = float.IsNaN(next) || float.IsInfinity(next) ? 0f : next;
             }
             catch { StrafeSpringVx = 0f; }
         }
@@ -1646,7 +1648,8 @@ namespace Flight3D.RollPatch
                 float vy = ElevSpringVy;
                 if (Mathf.Abs(vy) < 0.003f || elevNorm == Mathf.Sign(vy)) vy = 0f;
                 float accel = ElevSpringForce * target - ElevSpringDamp * vy;
-                ElevSpringVy = vy + accel * Time.fixedDeltaTime;
+                float nextVy = vy + accel * Time.fixedDeltaTime;
+                ElevSpringVy = float.IsNaN(nextVy) || float.IsInfinity(nextVy) ? 0f : nextVy;
             }
             catch (Exception e)
             {
@@ -1813,6 +1816,11 @@ namespace Flight3D.RollPatch
 
         internal static void SetNetworkRoll(float roll)
         {
+            // A number that is not a number (NaN, infinity) passes straight
+            // through Mathf.Clamp and would reach the ship's velocity or
+            // torque: a crewmate's game, or anything on the wire, must not
+            // be able to send one. Dropped; the last good value times out.
+            if (float.IsNaN(roll) || float.IsInfinity(roll)) return;
             NetworkRoll = Mathf.Clamp(roll, -1f, 1f);
             NetworkRollSeen = DateTime.UtcNow;
             if (float.IsNaN(_lastNetworkRollLogged)
@@ -1849,6 +1857,7 @@ namespace Flight3D.RollPatch
 
         internal static void SetNetworkPitch(float pitch)
         {
+            if (float.IsNaN(pitch) || float.IsInfinity(pitch)) return;
             NetworkPitch = Mathf.Clamp(pitch, -1f, 1f);
             NetworkPitchSeen = DateTime.UtcNow;
             if (float.IsNaN(_lastNetworkPitchLogged)
@@ -1886,6 +1895,7 @@ namespace Flight3D.RollPatch
 
         internal static void SetNetworkElevation(float elevation)
         {
+            if (float.IsNaN(elevation) || float.IsInfinity(elevation)) return;
             NetworkElevation = Mathf.Clamp(elevation, -1f, 1f);
             NetworkElevationSeen = DateTime.UtcNow;
             if (float.IsNaN(_lastNetworkElevationLogged)
