@@ -53,10 +53,14 @@ namespace StbcRevival
                 nextReport = now + ReportSeconds;
                 Report(heap);
             }
+            // The count of Unity objects goes over every object there is (170,000 in a mission): 100-270 ms each
+            // time, which froze a player's game eleven times in a 46-minute report when it ran every 2 minutes
+            // wherever they were. It now runs only where a hitch doesn't matter, with the settle check below, or
+            // every 2 minutes with [Debug] MemoryRoots on (the setting for hunting a leak).
             if (now >= nextCensus)
             {
                 nextCensus = now + CensusSeconds;
-                Census();
+                if (Plugin.MemoryRootsLog != null && Plugin.MemoryRootsLog.Value) Census();
             }
         }
 
@@ -90,6 +94,7 @@ namespace StbcRevival
                 if (server != null) Plugin.Log.LogInfo($"Memory: the in-game server has {server.RoomCount} room(s) and keeps {server.CachedEventCount} buffered event(s) for late joiners");
             }
             catch (Exception e) { Plugin.Log.LogDebug("Memory: the in-game server's counts: " + e.Message); }
+            try { Census(); } catch (Exception e) { Plugin.Log.LogDebug("Memory: object count: " + e.Message); }
             MemoryRoots.Start(phase.Name, after); // what's holding it (walked over the next frames)
         }
 
@@ -146,7 +151,7 @@ namespace StbcRevival
                 int lastTotal = lastCensus.Values.Sum();
                 var grew = counts.Select(kv => new { kv.Key, Change = kv.Value - (lastCensus.TryGetValue(kv.Key, out var was) ? was : 0), Now = kv.Value })
                     .Where(x => x.Change > 0).OrderByDescending(x => x.Change).Take(8).ToArray();
-                Plugin.Log.LogInfo($"Memory: {total} Unity objects ({(total >= lastTotal ? "+" : "")}{total - lastTotal} in {CensusSeconds:0} s); "
+                Plugin.Log.LogInfo($"Memory: {total} Unity objects ({(total >= lastTotal ? "+" : "")}{total - lastTotal} since the last count); "
                                    + (grew.Length == 0 ? "no type grew" : "grew most: " + string.Join(", ", grew.Select(x => $"{x.Key} +{x.Change} (now {x.Now})").ToArray())));
             }
             lastCensus = counts;

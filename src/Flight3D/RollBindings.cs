@@ -693,6 +693,11 @@ namespace Flight3D.RollPatch
                     _keybindUiByMenu[menuId] = ui;
                 }
                 if (ui == null) return;
+                // Only while the keybind screen itself is open. The pause menu's object stays active while the menu
+                // is closed (so the check above does not hold this back), and everything below then ran for every
+                // hand animator on every frame: the rows looked up by reflection and the animator's whole hand list
+                // copied into a longer one, 30 KB of garbage a frame, for rows nobody could see.
+                if (!ui.gameObject.activeInHierarchy) return;
                 var buttons = Traverse.Create(ui).Field("_keybinds").GetValue<KeybindButton[]>();
                 if (buttons == null) return;
 

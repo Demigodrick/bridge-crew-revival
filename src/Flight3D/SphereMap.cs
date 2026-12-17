@@ -7371,6 +7371,42 @@ namespace Flight3D.RollPatch
         // no own ship, no own-ship position); the marker loops
         // then return exactly as they did when their own reads
         // failed. Never throws.
+        // Typed readers for the body scan (16 Dec 2026). Each contact's
+        // transform, position, rotation and visibility were read by
+        // MethodInfo.Invoke every frame: an argument array and a boxed result
+        // per read, six reads per contact, some 1.5 MB of garbage a second in
+        // a large battle, which is what the memory collector's pauses are made
+        // of. Delegates made once from the same methods read them with none.
+        // Where one cannot be made, that read stays as it was.
+        private static Func<SectorBody, SystemTransform> _fastSys;
+        private static Func<SystemTransform, Vector3d> _fastPos;
+        private static Func<SystemTransform, Quaternion> _fastRot;
+        private static Func<NavMapManager, SectorBody, bool> _fastVisible;
+        private static bool _fastTried;
+
+        private sealed class ScanFlags { public float at; public bool showOnMap, hasCategory; public int category; public string categorySource; }
+        private static readonly Dictionary<object, ScanFlags> _scanFlags = new Dictionary<object, ScanFlags>();
+        private static float _scanFlagsClearAt;
+
+        private static T FastDelegate<T>(MethodInfo m) where T : class
+        {
+            if (m == null) return null;
+            try { return Delegate.CreateDelegate(typeof(T), m) as T; } catch { return null; }
+        }
+
+        private static void EnsureFastReads()
+        {
+            // The kept flags are dropped every minute, so contacts that are gone do not pile up.
+            if (Time.unscaledTime >= _scanFlagsClearAt) { _scanFlagsClearAt = Time.unscaledTime + 60f; _scanFlags.Clear(); }
+            if (_fastTried || _p2GetSystemTransform == null || _p2GetSysPosition == null) return;
+            _fastTried = true;
+            _fastSys = FastDelegate<Func<SectorBody, SystemTransform>>(_p2GetSystemTransform);
+            _fastPos = FastDelegate<Func<SystemTransform, Vector3d>>(_p2GetSysPosition);
+            _fastRot = FastDelegate<Func<SystemTransform, Quaternion>>(_p2GetSysRotation);
+            _fastVisible = FastDelegate<Func<NavMapManager, SectorBody, bool>>(_p2IsBodyVisibleOnNavMap);
+            RollPatch.LogLine("sphere map: typed readers - transform " + (_fastSys != null) + ", position " + (_fastPos != null) + ", rotation " + (_fastRot != null) + ", visible " + (_fastVisible != null) + " (false: that read stays on reflection).");
+        }
+
         private static bool RefreshBodyScan()
         {
             _bodyScanValid = false;
@@ -7385,6 +7421,7 @@ namespace Flight3D.RollPatch
                 try { ownShip = mgr.OwnShip; } catch { ownShip = null; }
                 if (ownShip == null) return false;
                 P2ResolveReflection(mgr, ownShip);
+                EnsureFastReads();
                 IList bodies = Phase2DiagReadBodyInfos(mgr);
                 if (bodies == null) return false;
                 object ownSys = P2Invoke(_p2GetSystemTransform, ownShip);
@@ -7415,32 +7452,59 @@ namespace Flight3D.RollPatch
                     // (a cloaked ship stays hidden).
                     object detectable = null;
                     try { detectable = P2ReadField(rec, "Detectable"); } catch { detectable = null; }
+                    // "Shown on the map" and the category change rarely (a
+                    // cloak, a scan): read 4 times a second per contact
+                    // and kept in between, not by reflection every frame.
+                    ScanFlags flags;
+                    float flagsNow = Time.unscaledTime;
+                    if (!_scanFlags.TryGetValue(body, out flags)) { flags = new ScanFlags(); flags.at = -1f; _scanFlags[body] = flags; }
+                    bool flagsDue = flags.at < 0f || flagsNow - flags.at >= 0.25f;
+                    if (flagsDue)
+                    {
                     try
                     {
                         if (_p2GetShowOnNavMap == null && detectable != null) _p2GetShowOnNavMap = P2Method(detectable.GetType(), "get_ShowOnNavMap");
                         object s = P2Invoke(_p2GetShowOnNavMap, detectable);
-                        if (s != null) scan.showOnMap = Convert.ToBoolean(s);
+                        if (s != null) flags.showOnMap = Convert.ToBoolean(s);
                     }
                     catch { }
-                    try { object v = P2Invoke(_p2IsBodyVisibleOnNavMap, mgr, body); if (v != null) scan.visible = Convert.ToBoolean(v); } catch { }
+                    }
+                    scan.showOnMap = flags.showOnMap;
+                    try
+                    {
+                        if (_fastVisible != null && body is SectorBody) scan.visible = _fastVisible(mgr, (SectorBody)body);
+                        else { object v = P2Invoke(_p2IsBodyVisibleOnNavMap, mgr, body); if (v != null) scan.visible = Convert.ToBoolean(v); }
+                    }
+                    catch { }
                     // v0.2.146 (step 2): the grid's category +
                     // objective data, read from this record once
                     // per frame (the detectable is the
                     // TargetableComponent; the record may carry
                     // an objective flag). The category only
                     // counts when the read succeeds, as before.
-                    try
+                    if (flagsDue)
                     {
-                        int cat;
-                        string catSrc;
-                        if (GridReadCategory(detectable, out cat, out catSrc))
+                        flags.at = flagsNow;
+                        flags.hasCategory = false;
+                        try
                         {
-                            scan.hasCategory = true;
-                            scan.category = cat;
-                            scan.categorySource = catSrc;
+                            int cat;
+                            string catSrc;
+                            if (GridReadCategory(detectable, out cat, out catSrc))
+                            {
+                                flags.hasCategory = true;
+                                flags.category = cat;
+                                flags.categorySource = catSrc;
+                            }
                         }
+                        catch { }
                     }
-                    catch { }
+                    if (flags.hasCategory)
+                    {
+                        scan.hasCategory = true;
+                        scan.category = flags.category;
+                        scan.categorySource = flags.categorySource;
+                    }
                     string objSrc;
                     if (BodyScanProbeObjective(rec, out objSrc))
                     {
@@ -7454,15 +7518,18 @@ namespace Flight3D.RollPatch
                     // used to handle it.
                     try
                     {
-                        object bodySys = P2Invoke(_p2GetSystemTransform, body);
+                        object bodySys = _fastSys != null && body is SectorBody ? (object)_fastSys((SectorBody)body) : P2Invoke(_p2GetSystemTransform, body);
+                        SystemTransform fastSt = _fastPos != null && _fastRot != null ? bodySys as SystemTransform : null;
                         if (bodySys != null)
                         {
-                            object bp = P2Invoke(_p2GetSysPosition, bodySys);
-                            if (bp != null) { scan.bodyPos = (Vector3d)bp; scan.havePos = true; }
+                            object bp = fastSt != null ? null : P2Invoke(_p2GetSysPosition, bodySys);
+                            if (fastSt != null) { scan.bodyPos = _fastPos(fastSt); scan.havePos = true; }
+                            else if (bp != null) { scan.bodyPos = (Vector3d)bp; scan.havePos = true; }
                             try
                             {
-                                object br = P2Invoke(_p2GetSysRotation, bodySys);
-                                if (br != null) scan.bodyRot = (Quaternion)br;
+                                object br = fastSt != null ? null : P2Invoke(_p2GetSysRotation, bodySys);
+                                if (fastSt != null) scan.bodyRot = _fastRot(fastSt);
+                                else if (br != null) scan.bodyRot = (Quaternion)br;
                                 else if (!_markerRotFailedLogged) { _markerRotFailedLogged = true; RollPatch.LogLine("sphere map: markers: body rotation did not resolve — marker oriented lay-flat only."); }
                             }
                             catch { if (!_markerRotFailedLogged) { _markerRotFailedLogged = true; RollPatch.LogLine("sphere map: markers: body rotation did not resolve — marker oriented lay-flat only."); } }
