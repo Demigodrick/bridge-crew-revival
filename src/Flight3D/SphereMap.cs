@@ -29596,6 +29596,8 @@ private static void TacDetailOfferHands()
             }
         }
 
+        private static float _tacChopRetryAt, _tacChopMissingLogAt;
+
         private static void UpdateTacChop()
         {
             try
@@ -29623,6 +29625,11 @@ private static void TacDetailOfferHands()
                 }
                 if (!_tacChopBuilt)
                 {
+                    // Twice a second while a part is still missing, not on every frame: each builder looks for its
+                    // pieces of the game's console by name, and when one never completes (a part the console does
+                    // not have in this state) the whole set was tried again every frame for the rest of the mission.
+                    if (Time.unscaledTime < _tacChopRetryAt) { Tac176Poll(); Tac187ScanFastPoll(); return; }
+                    _tacChopRetryAt = Time.unscaledTime + 0.5f;
                     Tac176BuildBlockPanel();
                     Tac176BuildPhaser();
                     Tac176BuildTorpedo();
@@ -29634,6 +29641,7 @@ private static void TacDetailOfferHands()
                     if (_tac176BlockPanelDone && _tac176PhaserDone && _tac176TorpedoDone && _tac176ScanDone && _tac176LeftColumnDone && _tacChopChevronDone && _tacChopTopRowsDone && _tac183HideOldBitsDone)
                     {
                         _tacChopBuilt = true;
+                        RollPatch.LogLine("sphere map: tactical panel complete.");
                         RollPatch.LogLine("tac178: all parts built (block panel / phaser / torpedo / scan / left column / chevron / top rows / old bits); toggle off restores everything.");
                     }
                     // v0.2.177: run the poll even while the chop is
@@ -29645,6 +29653,14 @@ private static void TacDetailOfferHands()
                     // poll, so the scan rows stayed baked at
                     // STRING). The poll null-checks everything it
                     // touches, so running it early is safe.
+                    if (!_tacChopBuilt && Time.unscaledTime >= _tacChopMissingLogAt)
+                    {
+                        _tacChopMissingLogAt = Time.unscaledTime + 30f;
+                        RollPatch.LogLine("sphere map: tactical panel incomplete, still building:"
+                            + (_tac176BlockPanelDone ? "" : " block panel") + (_tac176PhaserDone ? "" : " phaser") + (_tac176TorpedoDone ? "" : " torpedo")
+                            + (_tac176ScanDone ? "" : " scan") + (_tac176LeftColumnDone ? "" : " left column") + (_tacChopChevronDone ? "" : " chevron")
+                            + (_tacChopTopRowsDone ? "" : " top rows") + (_tac183HideOldBitsDone ? "" : " old bits") + ".");
+                    }
                     Tac176Poll();
                     Tac187ScanFastPoll();
                     return;

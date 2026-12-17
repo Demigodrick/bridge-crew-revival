@@ -1289,15 +1289,38 @@ namespace EnemyAI
             return stockPick;
         }
 
+        // The lists and the two orderings are kept and used again (17 Dec 2026): this runs for every ship on every
+        // decision tick, and three new lists and two new delegates each time were 13-15 KB of garbage a frame in
+        // a large battle. Its one caller (WalkTargets) uses the result at once, before the next call.
+        private static readonly List<HOLJLCLENCA> s_rankOut = new List<HOLJLCLENCA>();
+        private static readonly List<HOLJLCLENCA> s_rankObjs = new List<HOLJLCLENCA>();
+        private static readonly List<HOLJLCLENCA> s_rankKeys = new List<HOLJLCLENCA>();
+        private static AgentShip s_rankShip;
+        private static MNIJEDINGOI s_rankBb;
+        private static readonly Comparison<HOLJLCLENCA> s_nearestFirst = delegate (HOLJLCLENCA a, HOLJLCLENCA b)
+        {
+            double da = DistSq(s_rankShip, a), db = DistSq(s_rankShip, b);
+            return da.CompareTo(db);
+        };
+        private static readonly Comparison<HOLJLCLENCA> s_mostAgroFirst = delegate (HOLJLCLENCA a, HOLJLCLENCA b)
+        {
+            float fa = AgroOf(s_rankBb, a), fb = AgroOf(s_rankBb, b);
+            return fb.CompareTo(fa);
+        };
+
         internal static List<HOLJLCLENCA> RankedCandidates(MNIJEDINGOI bb, AgentShip ship)
         {
-            var outList = new List<HOLJLCLENCA>();
+            var outList = s_rankOut;
+            outList.Clear();
+            s_rankShip = ship;
+            s_rankBb = bb;
             try
             {
                 // Attack objectives, nearest first.
                 if (bb.Objectives != null && bb.Objectives.Count > 0)
                 {
-                    var objs = new List<HOLJLCLENCA>();
+                    var objs = s_rankObjs;
+                    objs.Clear();
                     for (int i = 0; i < bb.Objectives.Count; i++)
                     {
                         var o = bb.Objectives[i];
@@ -1318,22 +1341,16 @@ namespace EnemyAI
                         try { if (o.GetTargetInfo() != null && o.GetTargetInfo().HMFPKPKJJOL) continue; } catch { }
                         objs.Add(o);
                     }
-                    objs.Sort(delegate (HOLJLCLENCA a, HOLJLCLENCA b)
-                    {
-                        double da = DistSq(ship, a), db = DistSq(ship, b);
-                        return da.CompareTo(db);
-                    });
+                    objs.Sort(s_nearestFirst);
                     foreach (var o in objs) outList.Add(o);
                 }
                 // Agro keys, by agro descending.
                 if (bb.AgroList != null && bb.AgroList.Count > 0)
                 {
-                    var keys = new List<HOLJLCLENCA>(bb.AgroList.Keys);
-                    keys.Sort(delegate (HOLJLCLENCA a, HOLJLCLENCA b)
-                    {
-                        float fa = AgroOf(bb, a), fb = AgroOf(bb, b);
-                        return fb.CompareTo(fa);
-                    });
+                    var keys = s_rankKeys;
+                    keys.Clear();
+                    foreach (var key in bb.AgroList.Keys) keys.Add(key);
+                    keys.Sort(s_mostAgroFirst);
                     foreach (var k in keys)
                     {
                         if (k == null) continue;
@@ -1345,6 +1362,8 @@ namespace EnemyAI
                 }
             }
             catch { }
+            s_rankShip = null;
+            s_rankBb = null;
             return outList;
         }
 
