@@ -123,13 +123,27 @@ namespace EnemyAI
             return a;
         }
 
+        private static readonly Dictionary<int, string> s_names = new Dictionary<int, string>();
+
         internal static string ShipName(HOLJLCLENCA t)
         {
             if (t == null) return "null";
             try
             {
                 var c = t as Component;
-                if (c != null && c.gameObject != null) return c.gameObject.name;
+                if (c != null && c.gameObject != null)
+                {
+                    // Kept per object: reading a Unity object's name makes a new string each time, and the
+                    // target walk asks for every candidate's on every decision tick (25 KB of garbage a frame
+                    // in a 57-ship battle, 17 Dec 2026). A ship's name does not change while it lives.
+                    int id = c.GetInstanceID();
+                    string kept;
+                    if (s_names.TryGetValue(id, out kept)) return kept;
+                    if (s_names.Count > 4000) s_names.Clear();
+                    kept = c.gameObject.name;
+                    s_names[id] = kept;
+                    return kept;
+                }
             }
             catch { }
             try { return t.ToString(); } catch { return "?"; }
