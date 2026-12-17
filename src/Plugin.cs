@@ -35,7 +35,7 @@ namespace StbcRevival
     {
         public const string Guid = "stbc.revival";
         public const string Name = "Bridge Crew Revival";
-        public const string Version = "0.8.12";
+        public const string Version = "0.8.13";
 
         internal static ManualLogSource Log;
 
