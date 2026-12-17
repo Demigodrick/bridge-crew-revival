@@ -18,6 +18,8 @@
     <Compile Include="../shared/MiniJson.cs" Link="Shared/MiniJson.cs" />
     <Compile Include="../shared/Galaxy/*.cs" Link="Shared/Galaxy/%(Filename).cs" />
     <Compile Include="../shared/Voice/*.cs" Link="Shared/Voice/%(Filename).cs" />
+    <Compile Include="../shared/VoiceParse.cs" Link="Shared/VoiceParse.cs" />
+    <Compile Include="../shared/VoiceCommandsDe.cs" Link="Shared/VoiceCommandsDe.cs" />
     <Compile Include="../shared/Science/*.cs" Link="Shared/Science/%(Filename).cs" />
   </ItemGroup>
 

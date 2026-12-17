@@ -3,7 +3,7 @@
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
+    <Nullable>annotations</Nullable>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
   </PropertyGroup>
@@ -20,6 +20,12 @@
   <!-- The voice code the mod shares, compiled here for net8. -->
   <ItemGroup>
     <Compile Include="../../shared/Voice/*.cs" Link="Voice/%(Filename).cs" />
+  </ItemGroup>
+
+  <!-- The spoken-order parser (English and German), compiled here as the mod has it. -->
+  <ItemGroup>
+    <Compile Include="../../shared/VoiceParse.cs" Link="Voice/VoiceParse.cs" />
+    <Compile Include="../../shared/VoiceCommandsDe.cs" Link="Voice/VoiceCommandsDe.cs" />
   </ItemGroup>
 
 </Project>

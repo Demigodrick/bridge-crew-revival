@@ -20,8 +20,6 @@ namespace StbcRevival
     /// </summary>
     internal static partial class VoiceCommands
     {
-        private static bool german => Plugin.VoiceLanguage.Value == VoiceLanguageChoice.German;
-
         private static readonly List<string> DeAll = new List<string>();
 
         private static string[] G(params string[] words)
