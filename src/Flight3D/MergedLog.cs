@@ -82,7 +82,7 @@ namespace StbcRevival
         {
             "3D MOVEMENT", "perf:", "ai helm 3d:", "roll-patch merged", "engine lookup", "player engine", "roll gate:", "config migration",
             "chevrons copy:", "helm joystick: created", "helm joystick: SHOWN", "helm joystick: HIDDEN", "sphere map: shown", "sphere map: hidden", "sphere map: (tactical)",
-            "sphere map: markers: pool cap", "sphere map: paused", "sphere map: resumed", "BRIEFING CARDS: visible", "BRIEFING CARDS: shown", "BRIEFING CARDS: instruction",
+            "sphere map: markers: pool cap", "sphere map: paused", "sphere map: resumed", "sphere map: rebuilt", "BRIEFING CARDS: visible", "BRIEFING CARDS: shown", "BRIEFING CARDS: instruction",
             "tactical keybind", "binding store", "keybind rows added", "orig trackpad: CanvasRenderer",
         };
         private const float RepeatEverySec = 10f;
