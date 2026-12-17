@@ -115,6 +115,9 @@ namespace Flight3D.RollPatch
         // ElevationInput + = climb (same sign as SHIP UP). 0 = centred.
         // Gating (toggle + helm seat) happens in RollPatch.Update.
         internal static float RollInput;
+        // Sideways (0.8.14): with [Flight3D] HelmJoystickSideways = Strafe the stick's left / right is this,
+        // + to the ship's right, and RollInput stays 0; with Roll it is the other way round.
+        internal static float StrafeInput;
         internal static float ElevationInput;
 
         private static ConsoleHelm _console;
@@ -207,6 +210,7 @@ namespace Flight3D.RollPatch
             if (!wantShown)
             {
                 RollInput = 0f;
+                StrafeInput = 0f;
                 ElevationInput = 0f;
             }
             _joystickShown = wantShown;
@@ -220,12 +224,14 @@ namespace Flight3D.RollPatch
             if (!_created || _trackPad == null || _root == null || !_root.activeInHierarchy)
             {
                 RollInput = 0f;
+                StrafeInput = 0f;
                 ElevationInput = 0f;
                 return;
             }
             if (_axisGetter == null)
             {
                 RollInput = 0f;
+                StrafeInput = 0f;
                 ElevationInput = 0f;
                 return;
             }
@@ -239,6 +245,7 @@ namespace Flight3D.RollPatch
                     RollPatch.LogLine("helm joystick: AxisValue poll failed (" + e.Message + "); joystick reads 0 this session.");
                 }
                 RollInput = 0f;
+                StrafeInput = 0f;
                 ElevationInput = 0f;
                 return;
             }
@@ -249,7 +256,12 @@ namespace Flight3D.RollPatch
             float elev = Mathf.Clamp((axis.y - 0.5f) * 2f, -1f, 1f);
             if (Mathf.Abs(roll) < Deadzone) roll = 0f;
             if (Mathf.Abs(elev) < Deadzone) elev = 0f;
-            RollInput = roll;
+            // A translate stick by default: left / right slides the ship (the puck's left is roll's +, the
+            // ship's left is strafe's -, hence the sign), up / down climbs and dives.
+            bool sidewaysIsRoll = false;
+            try { sidewaysIsRoll = string.Equals((StbcRevival.MergedConfig.HelmJoystickSideways.Value ?? "").Trim(), "Roll", StringComparison.OrdinalIgnoreCase); } catch { }
+            RollInput = sidewaysIsRoll ? roll : 0f;
+            StrafeInput = sidewaysIsRoll ? 0f : -roll;
             ElevationInput = elev;
         }
 

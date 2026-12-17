@@ -27,6 +27,8 @@ namespace StbcRevival
         internal static ConfigEntry<bool> EnemyBehaviorEnabled;
         internal static ConfigEntry<bool> Flight3DPerfLog;
         internal static ConfigEntry<bool> Flight3DTutorialSeen;
+        internal static ConfigEntry<string> HelmJoystickSideways;
+        internal static ConfigEntry<bool> GripRoll;
         internal static ConfigEntry<UnityEngine.KeyCode> StrafeLeftKey;
         internal static ConfigEntry<UnityEngine.KeyCode> StrafeRightKey;
         internal static ConfigEntry<bool> Flight3DVerboseLog;
@@ -57,6 +59,10 @@ namespace StbcRevival
 
             Flight3DVerboseLog = config.Bind("Flight3D", "VerboseLog", false,
                 "A development setting. Write every line of the 3D movement, phaser cone and enemy AI code to BepInEx/roll-patch.log, phaser-cone.log and enemy-ai.log (tens of thousands of lines in a large battle). Off: only what the mode is doing, warnings and errors.");
+            HelmJoystickSideways = config.Bind("Flight3D", "HelmJoystickSideways", "Strafe",
+                "3D MOVEMENT, the helm's 3D joystick: what pushing it left or right does. Strafe (the default): the ship slides sideways, so the stick moves the ship the way you push it (up and down climb and dive). Roll: it rolls the ship, as before 0.8.14.");
+            GripRoll = config.Bind("Flight3D", "GripRoll", true,
+                "3D MOVEMENT in VR, at the helm: squeeze the left controller's grip to roll left and the right one's to roll right (the harder, the faster). The grips do nothing else at a console. The roll keys work as well.");
             StrafeLeftKey = config.Bind("Flight3D", "StrafeLeftKey", UnityEngine.KeyCode.Q,
                 "3D MOVEMENT, at the helm: slide the ship sideways to its left while held (no turn). A Unity key name, such as Q, Keypad7 or Comma; None for no key.");
             StrafeRightKey = config.Bind("Flight3D", "StrafeRightKey", UnityEngine.KeyCode.E,

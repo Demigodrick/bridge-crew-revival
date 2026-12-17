@@ -1101,8 +1101,12 @@ namespace Flight3D.RollPatch
             // a centred joystick defers to them. Same gates as before
             // (toggle, helm seat).
             float keyRoll = (_leftHeld != _rightHeld) ? (_leftHeld ? 1f : -1f) : 0f;
+            // 0.8.14: the stick's left / right is strafe by default, so in VR roll is on the controllers' grips
+            // (GripRoll): left grip rolls left, right grip rolls right. A deflected stick (when it is set to
+            // roll) wins, then the grips, then the keys.
+            float gripRoll = (Flight3D.Enabled && helm) ? GripRollInput() : 0f;
             LocalRoll = (Flight3D.Enabled && helm)
-                ? (HelmJoystick.RollInput != 0f ? HelmJoystick.RollInput : keyRoll)
+                ? (HelmJoystick.RollInput != 0f ? HelmJoystick.RollInput : gripRoll != 0f ? gripRoll : keyRoll)
                 : 0f;
 
             // v0.2.43: helm joystick — analog elevation from the puck
@@ -1131,7 +1135,8 @@ namespace Flight3D.RollPatch
                         + MergedConfig.StrafeLeftKey.Value + " / " + MergedConfig.StrafeRightKey.Value + ").");
                 }
             }
-            LocalStrafe = keyStrafe;
+            // The stick wins over the keys when it is pushed sideways, as with roll and climb.
+            LocalStrafe = (Flight3D.Enabled && helm && HelmJoystick.StrafeInput != 0f) ? HelmJoystick.StrafeInput : keyStrafe;
 
             // v0.2.37: mid-mission joiner fix — sync Enabled from the room
             // prop in-mission, not just in the briefing room. A player
@@ -1563,6 +1568,32 @@ namespace Flight3D.RollPatch
         // BatchFixedUpdate prefix (controlling client, toggle ON).
         // Warp/impulse zeroes the state, mirroring the original
         // zeroing velocity there.
+        // The grips, in VR only (a gamepad's own "grab" must not roll the ship): + is a roll to the left, as
+        // the roll keys' is. The game reads the grips only to close the hand into a fist.
+        private const float GripDeadzone = 0.25f;
+        private static bool _gripRollLogged;
+
+        private static float GripRollInput()
+        {
+            try
+            {
+                if (MergedConfig.GripRoll == null || !MergedConfig.GripRoll.Value) return 0f;
+                if (!UnityEngine.VR.VRSettings.enabled) return 0f;
+                float left = SVR.InputManager.GetAxis(SVR.FEKBGPPHGEP.LeftHandGrab);
+                float right = SVR.InputManager.GetAxis(SVR.FEKBGPPHGEP.RightHandGrab);
+                left = left > GripDeadzone ? (left - GripDeadzone) / (1f - GripDeadzone) : 0f;
+                right = right > GripDeadzone ? (right - GripDeadzone) / (1f - GripDeadzone) : 0f;
+                float roll = Mathf.Clamp(left - right, -1f, 1f);
+                if (roll != 0f && !_gripRollLogged)
+                {
+                    _gripRollLogged = true;
+                    WriteLog("3D MOVEMENT: grip roll active (left grip " + left.ToString("F2") + ", right grip " + right.ToString("F2") + ").");
+                }
+                return roll;
+            }
+            catch { return 0f; }
+        }
+
         private static bool StrafeKeyHeld(BepInEx.Configuration.ConfigEntry<KeyCode> key)
         {
             try { return key != null && key.Value != KeyCode.None && Input.GetKey(key.Value); }
