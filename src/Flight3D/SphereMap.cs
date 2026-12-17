@@ -1740,8 +1740,23 @@ namespace Flight3D.RollPatch
         // Only while it would otherwise be showing (3D on, LOCAL map): in
         // IMPULSE / WARP or with the toggle off it is taken down as before.
         private static bool _helmHeld, _tacHeld;
-        private static bool HelmUp { get { return _root != null && (_root.activeSelf || _helmHeld); } }
-        private static bool TacUp { get { return _tacRoot != null && (_tacRoot.activeSelf || _tacHeld); } }
+        private static bool HelmUp { get { return _root != null && !_helmDownThisFrame && (_root.activeSelf || _helmHeld); } }
+        private static bool TacUp { get { return _tacRoot != null && !_tacDownThisFrame && (_tacRoot.activeSelf || _tacHeld); } }
+        // Taking a seat yourself rebuilds that station's panels once (17 Dec
+        // 2026). When a player sits down the game switches the console from
+        // the crew bot's to a live one and resets its own layout, and panels
+        // kept from before (the kept-while-paused ones of 0.8.12) were left
+        // on top of it in the wrong places: the target grid as a block of
+        // red tiles over the shield panel. For one frame, a moment after you
+        // sit, the station counts as down: every panel takes itself down and
+        // the flat map comes back, and the next frame builds them again on
+        // the console as it now is, as 0.8.9-0.8.11 did on every resume.
+        // Only your own seat changes: a crewmate sitting down rebuilds
+        // nothing on your game (that rebuild was the 0.4-1.1 s freeze).
+        private const float RebuildAfterSittingSec = 0.75f;
+        private static bool _helmDownThisFrame, _tacDownThisFrame;
+        private static float _helmRebuildAt = -1f, _tacRebuildAt = -1f;
+        private static int _seatBefore = -1;
 
         private static void SeatCheck()
         {
@@ -1762,6 +1777,12 @@ namespace Flight3D.RollPatch
                 humanAtTac = tp != null && !tp.AOMGCCGDJJC;
             }
             catch { seat = 0; humanAtHelm = true; humanAtTac = true; }
+            if (seat != _seatBefore)
+            {
+                if (seat == 1 && _seatBefore != -1) _helmRebuildAt = Time.unscaledTime + RebuildAfterSittingSec;
+                if (seat == 2 && _seatBefore != -1) _tacRebuildAt = Time.unscaledTime + RebuildAfterSittingSec;
+                _seatBefore = seat;
+            }
             _seat = seat;
             // In crews too (16 Dec 2026, second pass). A paused map is no
             // longer taken down: its sphere is hidden and its markers are not
@@ -1810,6 +1831,18 @@ namespace Flight3D.RollPatch
                 // same fallback as ReadFlatMode.
                 bool inLocal = (_helmNavMap == null) || ReadFlatMode(_helmNavMap);
                 SeatCheck();
+                _helmDownThisFrame = false;
+                _tacDownThisFrame = false;
+                if (_helmRebuildAt >= 0f && Time.unscaledTime >= _helmRebuildAt)
+                {
+                    _helmRebuildAt = -1f;
+                    if (_root != null) { _helmDownThisFrame = true; RollPatch.LogLine("sphere map: rebuilt - helm panels, after you took the helm."); }
+                }
+                if (_tacRebuildAt >= 0f && Time.unscaledTime >= _tacRebuildAt)
+                {
+                    _tacRebuildAt = -1f;
+                    if (_tacRoot != null) { _tacDownThisFrame = true; RollPatch.LogLine("sphere map: rebuilt - tactical panels, after you took tactical."); }
+                }
                 bool wantVisible = Flight3D.Enabled && inLocal && !_pauseHelm;
                 _helmHeld = _pauseHelm && Flight3D.Enabled && inLocal && _root != null;
                 if (_root != null && _root.activeSelf != wantVisible)
