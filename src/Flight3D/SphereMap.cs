@@ -16206,7 +16206,7 @@ namespace Flight3D.RollPatch
                     // behaviour: the call sets tickAt itself when
                     // it runs.
                     if (Time.time < _gridHandTickAt[i]) continue;
-                    string note = TstOfferCloneHand(_gridHand[i], _gridHandTemplate, "grid button " + i, ref _gridHandState[i], ref _gridHandVerifyAt[i], ref _gridHandRecheckAt[i], ref _gridHandTickAt[i], ref _gridHandVerified[i], ref _gridHandVerifiedT[i]);
+                    string note = TstOfferCloneHand(_gridHand[i], _gridHandTemplate, HandTag(_gridTags, "grid button ", i), ref _gridHandState[i], ref _gridHandVerifyAt[i], ref _gridHandRecheckAt[i], ref _gridHandTickAt[i], ref _gridHandVerified[i], ref _gridHandVerifiedT[i]);
                     if (note != null && note == "offer failed")
                     {
                         string rn = RegisterTestButtonHand(_gridHand[i]);
@@ -16248,7 +16248,7 @@ namespace Flight3D.RollPatch
                     // GridOfferHands).
                     if (_tacGridSlotBody[i] == null) continue;
                     if (Time.time < _tacGridHandTickAt[i]) continue;
-                    string note = TstOfferCloneHand(_tacGridHand[i], _gridHandTemplate, "tac grid button " + i, ref _tacGridHandState[i], ref _tacGridHandVerifyAt[i], ref _tacGridHandRecheckAt[i], ref _tacGridHandTickAt[i], ref _tacGridHandVerified[i], ref _tacGridHandVerifiedT[i]);
+                    string note = TstOfferCloneHand(_tacGridHand[i], _gridHandTemplate, HandTag(_tacGridTags, "tac grid button ", i), ref _tacGridHandState[i], ref _tacGridHandVerifyAt[i], ref _tacGridHandRecheckAt[i], ref _tacGridHandTickAt[i], ref _tacGridHandVerified[i], ref _tacGridHandVerifiedT[i]);
                     if (note != null && note == "offer failed")
                     {
                         string rn = RegisterTestButtonHand(_tacGridHand[i], "ConsoleTactical");
@@ -24240,8 +24240,18 @@ private static void TacDetailOfferHands()
 
         // One scan row: our Button + checkmark + labels, mirroring
         // one original row (keyed by the original row's GO name).
+        // The names the hand offers log under, made once: they were joined from a word and a number for every
+        // clone hand on every frame (some sixty strings a frame), though the offer itself only looks once a second.
+        private static readonly string[] _gridTags = new string[64], _tacGridTags = new string[64], _scanBtnTags = new string[8];
+        private static string HandTag(string[] kept, string word, int i)
+        {
+            if (i < 0 || i >= kept.Length) return word + i;
+            return kept[i] ?? (kept[i] = word + i);
+        }
+
         private sealed class Tac176ScanRow
         {
+            public string dotTag, rowTag;
             public string key;
             public Transform origRow;
             public Toggle origToggle;
@@ -27663,11 +27673,15 @@ private static void TacDetailOfferHands()
             {
                 float now = Time.time;
                 if (now < _tac187ScanFastAt) return;
-                _tac187ScanFastAt = now + 0.1f;
-                Tac176ScanMirror(false);
-                Tac184UpdateScanRowsVisibility();
-                Tac189EnsureOneBoxChecked();
-                Tac189ScanBtnFlashTick();
+                // Ten times a second only for the player AT tactical, who is the one pressing these rows; from
+                // any other seat once a second keeps the panel right. This poll goes over the game's scan rows
+                // and ours each time, and at 10 Hz on every crew member's game it was the tactical panel's share
+                // of the per-frame garbage (about 21 KB a frame, 17 Dec 2026).
+                _tac187ScanFastAt = now + (_seat == 2 ? 0.1f : 1f);
+                { long __p = Prof.Start(); Tac176ScanMirror(false); Prof.Stop("  tac: scan mirror", __p); }
+                { long __p = Prof.Start(); Tac184UpdateScanRowsVisibility(); Prof.Stop("  tac: scan rows visibility", __p); }
+                { long __p = Prof.Start(); Tac189EnsureOneBoxChecked(); Prof.Stop("  tac: one box checked", __p); }
+                { long __p = Prof.Start(); Tac189ScanBtnFlashTick(); Prof.Stop("  tac: scan button flash", __p); }
             }
             catch (Exception e) { RollPatch.LogLine("tac187: fast scan poll failed (" + e.GetType().Name + ": " + e.Message + ")."); }
         }
@@ -27861,7 +27875,7 @@ private static void TacDetailOfferHands()
                     if (_tac178ScanHands[i] == null || _tac178ScanHandFallbackDone[i]) continue;
                     try
                     {
-                        string note = TstOfferCloneHand(_tac178ScanHands[i], _gridHandTemplate, "tactical scan button " + i, ref _tac178ScanHandState[i], ref _tac178ScanHandVerifyAt[i], ref _tac178ScanHandRecheckAt[i], ref _tac178ScanHandTickAt[i], ref _tac178ScanHandVerified[i], ref _tac178ScanHandVerifiedT[i]);
+                        string note = TstOfferCloneHand(_tac178ScanHands[i], _gridHandTemplate, HandTag(_scanBtnTags, "tactical scan button ", i), ref _tac178ScanHandState[i], ref _tac178ScanHandVerifyAt[i], ref _tac178ScanHandRecheckAt[i], ref _tac178ScanHandTickAt[i], ref _tac178ScanHandVerified[i], ref _tac178ScanHandVerifiedT[i]);
                         if (note != null && note == "offer failed")
                         {
                             string rn = RegisterTestButtonHand(_tac178ScanHands[i], "ConsoleTactical");
@@ -27885,7 +27899,7 @@ private static void TacDetailOfferHands()
                     if (r == null || r.dotHand == null || r.dotHandFallbackDone) continue;
                     try
                     {
-                        string note = TstOfferCloneHand(r.dotHand, _gridHandTemplate, "tactical scan dot " + (r.key ?? "?"), ref r.dotHandState, ref r.dotHandVerifyAt, ref r.dotHandRecheckAt, ref r.dotHandTickAt, ref r.dotHandVerified, ref r.dotHandVerifiedT);
+                        string note = TstOfferCloneHand(r.dotHand, _gridHandTemplate, (r.dotTag ?? (r.dotTag = "tactical scan dot " + (r.key ?? "?"))), ref r.dotHandState, ref r.dotHandVerifyAt, ref r.dotHandRecheckAt, ref r.dotHandTickAt, ref r.dotHandVerified, ref r.dotHandVerifiedT);
                         if (note != null && note == "offer failed")
                         {
                             string rn = RegisterTestButtonHand(r.dotHand, "ConsoleTactical");
@@ -27907,7 +27921,7 @@ private static void TacDetailOfferHands()
                     if (r == null || r.hand == null || r.handFallbackDone) continue;
                     try
                     {
-                        string note = TstOfferCloneHand(r.hand, _gridHandTemplate, "tactical scan row " + r.key, ref r.handState, ref r.handVerifyAt, ref r.handRecheckAt, ref r.handTickAt, ref r.handVerified, ref r.handVerifiedT);
+                        string note = TstOfferCloneHand(r.hand, _gridHandTemplate, (r.rowTag ?? (r.rowTag = "tactical scan row " + r.key)), ref r.handState, ref r.handVerifyAt, ref r.handRecheckAt, ref r.handTickAt, ref r.handVerified, ref r.handVerifiedT);
                         if (note != null && note == "offer failed")
                         {
                             string rn = RegisterTestButtonHand(r.hand, "ConsoleTactical");
@@ -29637,8 +29651,7 @@ private static void TacDetailOfferHands()
                 }
                 Tac176Poll();
                 Tac187ScanFastPoll();
-                TacChopOfferHands();
-                Tac176OfferHands();
+                { long __p = Prof.Start(); TacChopOfferHands(); Tac176OfferHands(); Prof.Stop("  tac: hand offers", __p); }
             }
             catch (Exception e)
             {
