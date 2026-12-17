@@ -138,7 +138,11 @@ namespace StbcRevival
                 if (me == null || me.InAttic) return;
                 double step = PushSpeed * Time.fixedDeltaTime;
                 double x = 0, y = 0, z = 0;
-                void Away(SystemTransform them, string name)
+                // The other ship is passed, not its name: reading a Unity object's name makes a new string every time,
+                // and this runs for every ship against every other on every physics step. In a 57-ship battle that
+                // was 131 KB of garbage a frame, more than half of everything the game made (the frame profiler, 17 Dec
+                // 2026), and the memory collector's pauses (about 220 ms each) are what the stutters were.
+                void Away(SystemTransform them, UnityEngine.Object who)
                 {
                     if (them == null || ReferenceEquals(them, me) || them.System != me.System || them.InAttic) return;
                     double dx = me.Position.x - them.Position.x, dy = me.Position.y - them.Position.y, dz = me.Position.z - them.Position.z;
@@ -151,18 +155,18 @@ namespace StbcRevival
                     if (!loggedPush)
                     {
                         loggedPush = true;
-                        Plugin.Log.LogInfo($"Enemy AI flying: {__instance.name} {distance:0} m from {name}, keeping {keep:0} m; pushed apart");
+                        Plugin.Log.LogInfo($"Enemy AI flying: {__instance.name} {distance:0} m from {(who != null ? who.name : "the player's ship")}, keeping {keep:0} m; pushed apart");
                     }
                 }
                 foreach (var other in ships)
                 {
                     if (other == null) { gone.Add(other); continue; }
                     if (ReferenceEquals(other, __instance) || !other.gameObject.activeInHierarchy) continue;
-                    Away(other.ALPAOOKFIEE, other.name);
+                    Away(other.ALPAOOKFIEE, other);
                 }
                 if (gone.Count > 0) { foreach (var g in gone) ships.Remove(g); gone.Clear(); }
                 var player = __instance.NMJIEDJOOCJ?.PlayerShip;
-                if (player != null) Away(player.ALPAOOKFIEE, "the player's ship");
+                if (player != null) Away(player.ALPAOOKFIEE, null);
                 if (x == 0 && y == 0 && z == 0) return;
                 ref var velocity = ref MoveVelocity(__instance);
                 velocity = new Vector3d(velocity.x + x, velocity.y + y, velocity.z + z);
